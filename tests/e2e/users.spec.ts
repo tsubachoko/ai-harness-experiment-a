@@ -1,5 +1,4 @@
 import { error, expect, logIn, success, test, uniqueUser, userRow } from "./fixtures";
-import { removeDir, startServer } from "./server";
 
 test("F-USER-1, F-USER-5: 作成・ロール変更・パスワード変更・無効化", async ({ page }) => {
   await logIn(page.request, "admin");
@@ -55,8 +54,9 @@ test("F-USER-2, F-USER-3: 自分自身・最後の admin の変更は理由を�
 
 test("F-USER-2: 多数の admin が同時に互いを無効化・降格しても、有効な admin が残る", async ({
   playwright,
+  launch,
 }) => {
-  const server = await startServer();
+  const server = await launch();
   const open = async (username: string, password?: string) => {
     const request = await playwright.request.newContext({ baseURL: server.url });
     await logIn(request, username, password);
@@ -91,6 +91,4 @@ test("F-USER-2: 多数の admin が同時に互いを無効化・降格しても
   for (const { request } of sessions)
     if ((await request.get("/users", { maxRedirects: 0 })).status() === 200) remaining++;
   expect(remaining).toBe(1);
-  await server.stop();
-  removeDir(server.dataDir);
 });

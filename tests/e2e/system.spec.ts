@@ -4,12 +4,13 @@ import { openDatabase } from "../../app/server/db.server";
 import { createEntry as create, updateEntry } from "../../app/server/entries.server";
 import { getUser } from "../../app/server/users.server";
 import { createEntry, entryForm, expect, logIn, success, test, uniqueSlug } from "./fixtures";
-import { removeDir, startServer, tempDir } from "./server";
+import { tempDir } from "./server";
 
 test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は残り、不完全なデータはない", async ({
   playwright,
+  launch,
 }) => {
-  const first = await startServer();
+  const first = await launch();
   expect(first.startupMs).toBeLessThan(10_000);
   const request = await playwright.request.newContext({ baseURL: first.url });
   await logIn(request, "editor");
@@ -35,7 +36,7 @@ test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は�
   await first.stop("SIGKILL");
   await writers;
 
-  const second = await startServer(first.dataDir);
+  const second = await launch(first.dataDir);
   for (const slug of acknowledged) {
     const response = await fetch(`${second.url}/api/public/${slug}`);
     expect(await response.json(), slug).toBe(slug.repeat(2000));
@@ -51,10 +52,12 @@ test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は�
     .get();
   expect(incomplete).toEqual({ n: 0 });
   db.close();
-  removeDir(first.dataDir);
 });
 
-test("N-3: エントリ 500 件・履歴 5000 件で、一覧と検索が 2 秒以内に終わる", async ({ browser }) => {
+test("N-3: エントリ 500 件・履歴 5000 件で、一覧と検索が 2 秒以内に終わる", async ({
+  browser,
+  launch,
+}) => {
   const dataDir = tempDir();
   const db = openDatabase(dataDir);
   db.exec("PRAGMA synchronous = OFF");
@@ -75,7 +78,7 @@ test("N-3: エントリ 500 件・履歴 5000 件で、一覧と検索が 2 秒�
   expect(db.prepare("SELECT count(*) AS n FROM history").get()).toEqual({ n: 5000 });
   db.close();
 
-  const server = await startServer(dataDir);
+  const server = await launch(dataDir);
   const context = await browser.newContext({ baseURL: server.url });
   await logIn(context.request, "viewer");
   const page = await context.newPage();
@@ -103,8 +106,6 @@ test("N-3: エントリ 500 件・履歴 5000 件で、一覧と検索が 2 秒�
     await page.keyboard.press("Enter");
     await expect(page.getByText("10 件（新しい順）")).toBeVisible();
   });
-  await server.stop();
-  removeDir(dataDir);
 });
 
 test("N-6: 作成から削除まで、キーボードだけで操作できる", async ({ page }) => {
@@ -173,15 +174,13 @@ test("N-6: すべての入力欄にラベルがある", async ({ page }) => {
   }
 });
 
-test("F-LIST-5: エントリが 1 件もないときはその旨を表示する", async ({ browser }) => {
-  const server = await startServer();
+test("F-LIST-5: エントリが 1 件もないときはその旨を表示する", async ({ browser, launch }) => {
+  const server = await launch();
   const context = await browser.newContext({ baseURL: server.url });
   await logIn(context.request, "viewer");
   const page = await context.newPage();
   await page.goto("/entries");
   await expect(page.getByTestId("entry-list")).toContainText("エントリはまだありません");
-  await server.stop();
-  removeDir(server.dataDir);
 });
 
 test("狭い画面でも、どの画面も横にはみ出さない", async ({ page }) => {

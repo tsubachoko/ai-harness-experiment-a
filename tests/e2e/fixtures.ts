@@ -1,8 +1,10 @@
 import { type APIRequestContext, test as base, expect, type Page } from "@playwright/test";
 import { removeDir, type Server, startServer } from "./server";
 
+type Launch = (dataDir?: string) => Promise<Server>;
+
 /** ワーカーごとに空のデータで 1 つ起動する。テストは uniqueSlug で互いのデータを避ける。 */
-export const test = base.extend<{ cleanConsole: undefined }, { server: Server }>({
+export const test = base.extend<{ cleanConsole: undefined; launch: Launch }, { server: Server }>({
   server: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright が分割代入の形を要求する
     async ({}, use) => {
@@ -14,6 +16,20 @@ export const test = base.extend<{ cleanConsole: undefined }, { server: Server }>
     { scope: "worker" },
   ],
   baseURL: ({ server }, use) => use(server.url),
+  /** 専用のサーバーを起動する。テストが途中で失敗しても、必ず止めて片付ける。 */
+  // biome-ignore lint/correctness/noEmptyPattern: Playwright が分割代入の形を要求する
+  launch: async ({}, use) => {
+    const servers: Server[] = [];
+    await use(async (dataDir) => {
+      const server = await startServer(dataDir);
+      servers.push(server);
+      return server;
+    });
+    for (const server of servers) {
+      await server.stop();
+      removeDir(server.dataDir);
+    }
+  },
   // 画面が正しく見えていても、スクリプトの例外や欠けたファイルがあれば失敗させる
   cleanConsole: [
     async ({ context }, use) => {
