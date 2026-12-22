@@ -28,34 +28,36 @@ export default function Users({ loaderData: { users, success } }: Route.Componen
         </Link>
       </div>
       <Messages success={success} />
-      <table data-testid="user-list">
-        <thead>
-          <tr>
-            <th scope="col">ユーザー名</th>
-            <th scope="col">ロール</th>
-            <th scope="col">状態</th>
-            <th scope="col">作成日時</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user) => (
-            <tr key={user.id} data-testid="user-row" data-username={user.username}>
-              <td>
-                <Link to={`/users/${user.username}`}>{user.username}</Link>
-              </td>
-              <td>{user.role}</td>
-              <td>
-                <span className={user.active ? "badge on" : "badge"}>
-                  {user.active ? "有効" : "無効"}
-                </span>
-              </td>
-              <td>
-                <time dateTime={user.createdAt}>{user.created}</time>
-              </td>
+      <div className="table-scroll">
+        <table data-testid="user-list">
+          <thead>
+            <tr>
+              <th scope="col">ユーザー名</th>
+              <th scope="col">ロール</th>
+              <th scope="col">状態</th>
+              <th scope="col">作成日時</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {users.map((user) => (
+              <tr key={user.id} data-testid="user-row" data-username={user.username}>
+                <td>
+                  <Link to={`/users/${user.username}`}>{user.username}</Link>
+                </td>
+                <td>{user.role}</td>
+                <td>
+                  <span className={user.active ? "badge on" : "badge"}>
+                    {user.active ? "有効" : "無効"}
+                  </span>
+                </td>
+                <td>
+                  <time dateTime={user.createdAt}>{user.created}</time>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </main>
   );
 }

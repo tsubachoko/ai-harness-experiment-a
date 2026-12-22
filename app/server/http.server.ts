@@ -57,7 +57,7 @@ export function safeNext(next: string | null | undefined): string {
 }
 
 // 1 MB の本文は URL エンコードで最大 3 倍になる。少し超えた程度なら項目名つきのエラーを返したい
-const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
+const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 
 export async function readForm(request: Request): Promise<RawForm> {
   const chunks: Uint8Array<ArrayBuffer>[] = [];

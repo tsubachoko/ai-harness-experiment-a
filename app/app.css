@@ -272,6 +272,15 @@ td time {
   white-space: nowrap;
 }
 
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* 狭い画面では列を潰さず、表だけを横に動かせるようにする */
+.table-scroll table {
+  min-width: 44rem;
+}
+
 .badge {
   display: inline-block;
   white-space: nowrap;
@@ -326,6 +335,11 @@ td time {
   flex-wrap: wrap;
   gap: 0.25rem 1rem;
   margin: 0;
+}
+
+.history-facts > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .changes {

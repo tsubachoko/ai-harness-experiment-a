@@ -79,7 +79,7 @@ test("F-ENTRY-1, N-5: 上限ちょうどの本文は保存でき、巨大な送�
   expect(await (await request.get(`/api/public/${slug}`)).text()).toBe(body);
 
   await page.goto("/entries/new");
-  await page.getByTestId("entry-body").fill("a".repeat(17 * 1024 * 1024));
+  await page.getByTestId("entry-body").fill("a".repeat(8 * 1024 * 1024));
   await page.getByTestId("entry-save").click();
   await expect(error(page)).toContainText("大きすぎます");
 });
@@ -104,6 +104,8 @@ test("F-ENTRY-3: 先に更新されていたら競合として断り、入力は
   await other.getByTestId("entry-name").fill("先の更新");
   await other.getByTestId("entry-save").click();
   await expect(success(other)).toBeVisible();
+  // 背面のタブは描画が間引かれ、操作のたびに 1〜2 秒待たされる
+  await page.bringToFront();
 
   await page.getByTestId("entry-name").fill("後の更新");
   // 2 回押しても、競合を見落として上書きしない

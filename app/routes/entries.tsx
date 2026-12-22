@@ -47,7 +47,7 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
       <p className="hint" role="status">
         {total} 件中 {entries.length} 件を表示（更新日時の新しい順）
       </p>
-      <div data-testid="entry-list">
+      <div data-testid="entry-list" className="table-scroll">
         {entries.length === 0 ? (
           <p className="empty">
             {total === 0 ? "エントリはまだありません。" : "条件に一致するエントリはありません。"}

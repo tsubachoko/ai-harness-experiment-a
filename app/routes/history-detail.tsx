@@ -64,30 +64,32 @@ export default function HistoryDetail({ loaderData, actionData }: Route.Componen
             : "内容に変更はありません（現在と同じ内容への復元）。"}
         </p>
       ) : (
-        <table className="diff">
-          <thead>
-            <tr>
-              <th scope="col">属性</th>
-              <th scope="col">変更前</th>
-              <th scope="col">変更後</th>
-            </tr>
-          </thead>
-          <tbody>
-            {row.changes.map(({ field, before, after }) => (
-              <tr key={field}>
-                <th scope="row">
-                  <FieldName field={field} />
-                </th>
-                <td>
-                  <Value text={before} />
-                </td>
-                <td>
-                  <Value text={after} />
-                </td>
+        <div className="table-scroll">
+          <table className="diff">
+            <thead>
+              <tr>
+                <th scope="col">属性</th>
+                <th scope="col">変更前</th>
+                <th scope="col">変更後</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {row.changes.map(({ field, before, after }) => (
+                <tr key={field}>
+                  <th scope="row">
+                    <FieldName field={field} />
+                  </th>
+                  <td>
+                    <Value text={before} />
+                  </td>
+                  <td>
+                    <Value text={after} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </main>
   );

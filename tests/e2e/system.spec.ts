@@ -183,3 +183,21 @@ test("F-LIST-5: エントリが 1 件もないときはその旨を表示する"
   await server.stop();
   removeDir(server.dataDir);
 });
+
+test("狭い画面でも、どの画面も横にはみ出さない", async ({ page }) => {
+  await logIn(page.request, "admin");
+  const slug = `long-${"a".repeat(59)}`;
+  const entry = await createEntry(page.request, slug, {
+    name: "W".repeat(100),
+    body: JSON.stringify("x".repeat(500)),
+  });
+  const history = `/history?entry=${entry.split("/").pop()}`;
+  await page.setViewportSize({ width: 390, height: 800 });
+  for (const path of ["/login", "/entries", entry, history, "/history/1", "/users", "/users/new"]) {
+    await page.goto(path);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, path).toBe(0);
+  }
+});

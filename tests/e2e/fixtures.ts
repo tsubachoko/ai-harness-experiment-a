@@ -2,7 +2,7 @@ import { type APIRequestContext, test as base, expect, type Page } from "@playwr
 import { removeDir, type Server, startServer } from "./server";
 
 /** ワーカーごとに空のデータで 1 つ起動する。テストは uniqueSlug で互いのデータを避ける。 */
-export const test = base.extend<object, { server: Server }>({
+export const test = base.extend<{ cleanConsole: undefined }, { server: Server }>({
   server: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright が分割代入の形を要求する
     async ({}, use) => {
@@ -14,6 +14,24 @@ export const test = base.extend<object, { server: Server }>({
     { scope: "worker" },
   ],
   baseURL: ({ server }, use) => use(server.url),
+  // 画面が正しく見えていても、スクリプトの例外や欠けたファイルがあれば失敗させる
+  cleanConsole: [
+    async ({ context }, use) => {
+      const problems: string[] = [];
+      context.on("weberror", (webError) => problems.push(String(webError.error())));
+      context.on("console", (message) => {
+        if (message.type() !== "error") return;
+        const { url } = message.location();
+        // 断られた操作の 4xx はブラウザが必ず記録する。画像やスクリプトの 404 だけを問題にする
+        const isAsset = /\.(?!data\b)\w+$/.test(new URL(url || "http://x/").pathname);
+        if (!/status of 4\d\d/.test(message.text()) || isAsset)
+          problems.push(`${message.text()} ${url}`);
+      });
+      await use(undefined);
+      expect(problems, "コンソールのエラー").toEqual([]);
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };
