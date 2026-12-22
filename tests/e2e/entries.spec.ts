@@ -164,3 +164,40 @@ test("F-LIST-1〜4: 一覧の表示・検索・絞り込み・並び順", async 
 test("公開エンドポイントは GET 以外を受け付けない", async ({ request }) => {
   expect((await request.post("/api/public/x")).status()).toBe(405);
 });
+
+test("スクリプトが動き出す前の入力も失わない", async ({ page }) => {
+  const slug = uniqueSlug("early");
+  await createEntry(page.request, slug);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/assets/*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/entries", { waitUntil: "commit" });
+  await page.getByTestId("entry-search").fill(slug);
+  release();
+  await expect(page).toHaveURL(new RegExp(`q=${slug}`));
+  await expect(page.getByTestId("entry-row")).toHaveCount(1);
+  await expect(page.getByTestId("entry-search")).toHaveValue(slug);
+});
+
+test("JavaScript が動かなくても、保存とエラー表示ができる", async ({ browser, server }) => {
+  const context = await browser.newContext({ baseURL: server.url, javaScriptEnabled: false });
+  await logIn(context.request, "editor");
+  const page = await context.newPage();
+  await page.goto("/entries/new");
+  await page.getByTestId("entry-name").fill("early");
+  await page.getByTestId("entry-body").fill("[1]");
+  await page.getByTestId("entry-publish").check();
+  await page.getByTestId("entry-save").click();
+  await expect(error(page)).toContainText("slug: 必須です");
+  await expect(page.getByTestId("entry-name")).toHaveValue("early");
+  await expect(page.getByTestId("entry-publish")).toBeChecked();
+  await page.getByTestId("entry-slug").fill(`${uniqueSlug("nojs")}`);
+  await page.getByTestId("entry-save").click();
+  await expect(success(page)).toContainText("作成しました");
+  await context.close();
+});

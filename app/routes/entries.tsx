@@ -103,10 +103,19 @@ function Filters({ query, visibility }: { query: string; visibility: Visibility 
     timer.current = setTimeout(() => submit(form.current, { replace: true }), delay);
   };
 
-  // 「戻る」などで条件が変わったら入力欄を合わせる。入力中の文字は上書きしない
+  const started = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 条件が変わったときだけ動かす
   useEffect(() => {
-    if (search.current && document.activeElement !== search.current) search.current.value = query;
-    if (select.current) select.current.value = visibility;
+    if (!search.current || !select.current) return;
+    if (!started.current) {
+      started.current = true;
+      // スクリプトが動き出す前に入力されていたら、その条件で絞り込む
+      if (search.current.value !== query || select.current.value !== visibility) apply(0);
+      return;
+    }
+    // 「戻る」などで条件が変わったら入力欄を合わせる。入力中の文字は上書きしない
+    if (document.activeElement !== search.current) search.current.value = query;
+    select.current.value = visibility;
   }, [query, visibility]);
 
   useEffect(() => () => clearTimeout(timer.current), []);

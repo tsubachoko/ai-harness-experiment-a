@@ -286,6 +286,19 @@ describe("履歴と復元", () => {
   });
 });
 
+describe("トランザクション", () => {
+  it("N-1: 履歴を書けなければ、本体の変更も残さない", () => {
+    const id = createEntry(db, editor, form());
+    db.exec(`CREATE TRIGGER broken BEFORE INSERT ON history_changes
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    expect(() => createEntry(db, editor, form({ slug: "second" }))).toThrow("disk full");
+    expect(() => update(id, { name: "changed" })).toThrow("disk full");
+    expect(() => deleteEntry(db, editor, id)).toThrow("disk full");
+    expect(listEntries(db).map((entry) => [entry.name, entry.version])).toEqual([["Name", 1]]);
+    expect(listHistory(db, {}, 1).total).toBe(1);
+  });
+});
+
 describe("権限", () => {
   it("viewer のエントリ操作と、editor のユーザー操作を拒否する", () => {
     const id = createEntry(db, editor, form());
