@@ -101,14 +101,14 @@ test("F-AUTH-3, F-AUTH-6: 無効化すると次の操作から未ログイン扱
   await admin.close();
 });
 
-test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確かめる", async ({
+test("F-AUTH-5, F-ENTRY-7, F-USER-4, F-OWN-2: 直接リクエストでも権限を確かめる", async ({
   page,
   playwright,
   server,
 }) => {
-  const as = async (username?: string) => {
+  const as = async (username?: string, password?: string) => {
     const request = await playwright.request.newContext({ baseURL: server.url });
-    if (username) await logIn(request, username);
+    if (username) await logIn(request, username, password);
     return request;
   };
   const editor = await as("editor");
@@ -121,14 +121,21 @@ test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確か�
     ["/entries/new", entryForm(uniqueSlug())],
     [path, { ...entryForm(slug, { name: "x" }), intent: "save", version: "1" }],
     [path, { intent: "delete" }],
+    [path, { intent: "publish", version: "1" }],
+    [path, { intent: "unpublish" }],
     [restorePath, {}],
   ];
   const userWrites: typeof writes = [
     ["/users/new", { username: uniqueUser(), password: "password-1", role: "admin", active: "on" }],
     ["/users/viewer", { role: "admin", active: "on", revision: "1" }],
   ];
-  const expectAll = async (username: string | undefined, list: typeof writes, status: number) => {
-    const request = await as(username);
+  const expectAll = async (
+    username: string | undefined,
+    list: typeof writes,
+    status: number,
+    password?: string,
+  ) => {
+    const request = await as(username, password);
     for (const [url, form] of list)
       for (const target of [url, `${url}.data`]) {
         const response = await request.post(target, { form, maxRedirects: 0 });
@@ -141,6 +148,15 @@ test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確か�
   await expectAll(undefined, [...writes, ...userWrites], 302);
   await expectAll("viewer", [...writes, ...userWrites], 403);
   await expectAll("editor", userWrites, 403);
+  // 担当でない editor と、担当者を変えようとする担当者（F-OWN-3）
+  const other = uniqueUser();
+  await (await as("admin")).post("/users/new", {
+    form: { username: other, password: "password-1", role: "editor", active: "on" },
+  });
+  const entryWrites = writes.filter(([url]) => url !== "/entries/new");
+  await expectAll(other, entryWrites, 403, "password-1");
+  const reassign = { ...entryForm(slug), intent: "save", version: "1", owner: "admin" };
+  await expectAll("editor", [[path, reassign]], 403);
 
   expect((await editor.get("/users")).status()).toBe(403);
   await editor.dispose();
@@ -154,7 +170,9 @@ test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確か�
   await page.goto(path);
   await expect(page.getByTestId("entry-name")).toHaveValue(`Name ${slug}`);
   await expect(page.getByTestId("entry-body")).not.toBeEditable();
-  await expect(page.getByTestId("entry-publish")).toBeDisabled();
+  await expect(page.getByTestId("entry-public-state")).toBeVisible();
+  await expect(page.getByTestId("entry-publish")).toHaveCount(0);
+  await expect(page.getByTestId("entry-unpublish")).toHaveCount(0);
   await expect(page.getByTestId("output-format")).toBeDisabled();
   await expect(page.getByTestId("entry-save")).toHaveCount(0);
   await expect(page.getByTestId("entry-delete")).toHaveCount(0);

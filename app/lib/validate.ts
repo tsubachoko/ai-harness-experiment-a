@@ -52,13 +52,11 @@ export function validateEntry(raw: RawForm): Result<EntryContent> {
   const outputFormat = raw.outputFormat as OutputFormat;
   if (!OUTPUT_FORMATS.includes(outputFormat))
     reject("outputFormat", "pretty または minified を選んでください");
-  const published = checkbox(raw.published);
-  if (published === null) reject("published", "値が正しくありません");
   const outputEnvelope = checkbox(raw.outputEnvelope);
   if (outputEnvelope === null) reject("outputEnvelope", "値が正しくありません");
 
-  if (issues.length > 0 || published === null || outputEnvelope === null) return { issues };
-  return { value: { name, slug, description, body, published, outputFormat, outputEnvelope } };
+  if (issues.length > 0 || outputEnvelope === null) return { issues };
+  return { value: { name, slug, description, body, outputFormat, outputEnvelope } };
 }
 
 function checkSlug(slug: string): string | null {

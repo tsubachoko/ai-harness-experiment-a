@@ -1,8 +1,8 @@
 import { Form, Link } from "react-router";
 import { FieldName, HistoryFacts, RestoreButton } from "~/components/history";
 import { Messages } from "~/components/messages";
-import { hasRole } from "~/lib/model";
 import { getDb } from "~/server/db.server";
+import { canRestore } from "~/server/entries.server";
 import { listActors, listHistory } from "~/server/history.server";
 import { formatDate, requireUser, withFlash } from "~/server/http.server";
 import type { Route } from "./+types/history";
@@ -28,18 +28,21 @@ export async function loader({ request }: Route.LoaderArgs) {
   const db = getDb();
   const { rows, total, pages } = listHistory(db, filter, page);
   return withFlash(request, {
-    canRestore: hasRole(user, "editor"),
     filter,
     page,
     pages,
     total,
     actors: listActors(db),
-    rows: rows.map((row) => ({ ...row, date: formatDate(row.at) })),
+    rows: rows.map((row) => ({
+      ...row,
+      date: formatDate(row.at),
+      canRestore: row.targetType === "entry" && canRestore(db, user, row.targetId),
+    })),
   });
 }
 
 export default function History({ loaderData }: Route.ComponentProps) {
-  const { canRestore, filter, page, pages, total, actors, rows, success } = loaderData;
+  const { filter, page, pages, total, actors, rows, success } = loaderData;
   const pageLink = (to: number) => {
     const params = new URLSearchParams({ page: String(to) });
     if (filter.targetType) params.set("type", filter.targetType);
@@ -108,7 +111,7 @@ export default function History({ loaderData }: Route.ComponentProps) {
                 <Link to={`/history/${row.id}`} aria-label={`履歴 ${row.id} の詳細`}>
                   詳細
                 </Link>
-                {canRestore && row.targetType === "entry" && <RestoreButton row={row} />}
+                {row.canRestore && <RestoreButton row={row} />}
               </div>
             </article>
           ))

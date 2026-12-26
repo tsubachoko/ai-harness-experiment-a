@@ -29,7 +29,7 @@ describe("validateEntry", () => {
     ["本文 1 MB + 1 バイト", { body: `"${"a".repeat(MAX_BODY_BYTES - 1)}"` }, ["body"]],
     ["バイト数で数える", { body: `"${"あ".repeat(MAX_BODY_BYTES / 3)}"` }, ["body"]],
     ["出力形式が範囲外", { outputFormat: "xml" }, ["outputFormat"]],
-    ["チェックボックスの値が不正", { published: "maybe" }, ["published"]],
+    ["チェックボックスの値が不正", { outputEnvelope: "maybe" }, ["outputEnvelope"]],
     ["複数の違反をまとめて返す", { name: "", slug: "A", body: "x" }, ["name", "slug", "body"]],
   ];
   it.each(cases)("%s", (_, override, expected) => {

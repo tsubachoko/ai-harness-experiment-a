@@ -1,9 +1,8 @@
 import { Link } from "react-router";
 import { FieldName, HistoryFacts, RestoreButton } from "~/components/history";
 import { Messages } from "~/components/messages";
-import { hasRole } from "~/lib/model";
 import { getDb } from "~/server/db.server";
-import { restoreEntry } from "~/server/entries.server";
+import { canRestore, restoreEntry } from "~/server/entries.server";
 import { getHistory } from "~/server/history.server";
 import {
   attempt,
@@ -26,7 +25,7 @@ export async function loader({ request, params }: Route.LoaderArgs) {
   if (!row) throw denied(404, "履歴が見つかりません");
   return {
     row: { ...row, date: formatDate(row.at) },
-    canRestore: hasRole(user, "editor") && row.targetType === "entry",
+    canRestore: row.targetType === "entry" && canRestore(getDb(), user, row.targetId),
   };
 }
 
@@ -36,7 +35,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   await readForm(request);
   return attempt(request, () => {
     const entry = restoreEntry(getDb(), user.id, id);
-    const note = entry.revived ? "。公開は OFF の状態です" : "";
+    const note = entry.revived ? "。非公開で、担当者はあなたです" : "";
     return redirectWith(
       `/entries/${entry.id}`,
       `履歴の内容をバージョン ${entry.version} として復元しました${note}`,
@@ -45,7 +44,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function HistoryDetail({ loaderData, actionData }: Route.ComponentProps) {
-  const { row, canRestore } = loaderData;
+  const { row, canRestore: restorable } = loaderData;
   return (
     <main className="page">
       <h1>変更履歴の詳細</h1>
@@ -55,7 +54,7 @@ export default function HistoryDetail({ loaderData, actionData }: Route.Componen
         <Link to={row.targetType === "entry" ? `/history?entry=${row.targetId}` : "/history"}>
           履歴の一覧へ
         </Link>
-        {canRestore && <RestoreButton row={row} />}
+        {restorable && <RestoreButton row={row} />}
       </div>
       {row.changes.length === 0 ? (
         <p className="empty">

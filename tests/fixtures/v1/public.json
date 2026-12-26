@@ -1,0 +1,38 @@
+{
+  "pub-pretty": {
+    "status": 200,
+    "body": "{\n  \"b\": [\n    1,\n    2.0,\n    3e2\n  ],\n  \"2\": 12345678901234567890,\n  \"e\": {},\n  \"日本\": \"語\"\n}"
+  },
+  "pub-minified": {
+    "status": 200,
+    "body": "[1,2]"
+  },
+  "pub-envelope": {
+    "status": 200,
+    "body": "{\n  \"slug\": \"pub-envelope\",\n  \"version\": 2,\n  \"updatedAt\": \"2026-12-26T15:47:27.584Z\",\n  \"data\": [\n    1,\n    2\n  ]\n}"
+  },
+  "revived": {
+    "status": 200,
+    "body": "{\"slug\":\"revived\",\"version\":3,\"updatedAt\":\"2026-12-26T15:47:27.643Z\",\"data\":\"v3\"}"
+  },
+  "draft": {
+    "status": 404,
+    "body": "{\"error\":\"not found\"}"
+  },
+  "deleted-one": {
+    "status": 404,
+    "body": "{\"error\":\"not found\"}"
+  },
+  "before-rename": {
+    "status": 404,
+    "body": "{\"error\":\"not found\"}"
+  },
+  "last-deleted": {
+    "status": 404,
+    "body": "{\"error\":\"not found\"}"
+  },
+  "nope": {
+    "status": 404,
+    "body": "{\"error\":\"not found\"}"
+  }
+}

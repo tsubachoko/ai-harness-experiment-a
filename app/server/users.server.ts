@@ -16,6 +16,16 @@ export function listUsers(db: DatabaseSync): UserRecord[] {
   return db.prepare(`SELECT ${COLUMNS} FROM users ORDER BY username`).all().map(toUser);
 }
 
+/** エントリの担当者に指定できるユーザー名。 */
+export function listAssignees(db: DatabaseSync): string[] {
+  return db
+    .prepare(
+      "SELECT username FROM users WHERE active = 1 AND role IN ('admin', 'editor') ORDER BY username",
+    )
+    .all()
+    .map((row) => row.username as string);
+}
+
 export function getUser(db: DatabaseSync, username: string): UserRecord | null {
   const row = db.prepare(`SELECT ${COLUMNS} FROM users WHERE username = ?`).get(username);
   return row ? toUser(row) : null;

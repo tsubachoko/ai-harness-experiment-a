@@ -1,9 +1,21 @@
+import { cpSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "../../app/server/db.server";
 import { createEntry as create, updateEntry } from "../../app/server/entries.server";
 import { getUser } from "../../app/server/users.server";
-import { createEntry, entryForm, expect, logIn, success, test, uniqueSlug } from "./fixtures";
+import { integrityProblems } from "../integrity";
+import {
+  createEntry,
+  entryForm,
+  expect,
+  logIn,
+  publicState,
+  publish,
+  success,
+  test,
+  uniqueSlug,
+} from "./fixtures";
 import { tempDir } from "./server";
 
 test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は残り、不完全なデータはない", async ({
@@ -23,11 +35,16 @@ test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は�
       const body = JSON.stringify(slug.repeat(2000));
       const response = await request
         .post("/entries/new", {
-          form: entryForm(slug, { body, published: "on" }),
+          form: entryForm(slug, { body }),
           maxRedirects: 0,
         })
         .catch(() => null);
       if (response?.status() !== 302) return;
+      const published = await publish(request, response.headers().location as string).then(
+        () => true,
+        () => false,
+      );
+      if (!published) return;
       acknowledged.push(slug);
     }
   };
@@ -44,14 +61,28 @@ test("N-1, N-2: 書き込み中に強制終了しても、完了した操作は�
   await second.stop();
   const db = new DatabaseSync(join(first.dataDir, "cms.sqlite"));
   expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
-  const incomplete = db
-    .prepare(
-      `SELECT count(*) AS n FROM entries e WHERE 7 <> (SELECT count(*) FROM history h
-         JOIN history_changes c ON c.history_id = h.id WHERE h.target_id = e.id)`,
-    )
-    .get();
-  expect(incomplete).toEqual({ n: 0 });
+  expect(integrityProblems(db)).toEqual([]);
   db.close();
+});
+
+test("N-7: 旧版で作ったデータで起動しても、公開中の応答は 1 文字も変わらない", async ({
+  launch,
+}) => {
+  const dataDir = tempDir();
+  cpSync("tests/fixtures/v1/cms.sqlite", join(dataDir, "cms.sqlite"));
+  const responses = Object.entries(
+    JSON.parse(readFileSync("tests/fixtures/v1/public.json", "utf8")),
+  );
+  expect(responses).toHaveLength(9);
+  // 2 回目の起動でも変わらない
+  for (let i = 0; i < 2; i++) {
+    const server = await launch(dataDir);
+    for (const [slug, expected] of responses) {
+      const response = await fetch(`${server.url}/api/public/${slug}`);
+      expect({ status: response.status, body: await response.text() }, slug).toEqual(expected);
+    }
+    await server.stop();
+  }
 });
 
 test("N-3: エントリ 500 件・履歴 5000 件で、一覧と検索が 2 秒以内に終わる", async ({
@@ -139,12 +170,17 @@ test("N-6: 作成から削除まで、キーボードだけで操作できる", 
     await tabTo(testId);
     await page.keyboard.type(text);
   }
-  await tabTo("entry-publish");
-  await press("Space");
   await tabTo("entry-save");
   await press("Enter");
-  await expect(success(page)).toBeVisible();
-  await expect(page.getByTestId("entry-publish")).toBeChecked();
+  await expect(success(page)).toContainText("作成しました");
+  for (const [button, state] of [
+    ["entry-publish", "published"],
+    ["entry-unpublish", "unpublished"],
+  ] as const) {
+    await tabTo(button);
+    await press("Enter");
+    await expect(publicState(page)).toHaveAttribute("data-state", state);
+  }
   page.once("dialog", (dialog) => dialog.accept());
   await tabTo("entry-delete");
   await press("Enter");
@@ -190,6 +226,14 @@ test("狭い画面でも、どの画面も横にはみ出さない", async ({ pa
     name: "W".repeat(100),
     body: JSON.stringify("x".repeat(500)),
   });
+  // 無効化された担当者は、選択欄に補足つきで出る
+  const owner = "w".repeat(32);
+  const user = { username: owner, password: "password-1", role: "editor", active: "on" };
+  await page.request.post("/users/new", { form: user });
+  const save = entryForm(slug, { name: "W".repeat(100), body: JSON.stringify("x".repeat(500)) });
+  await page.request.post(entry, { form: { ...save, intent: "save", version: "1", owner } });
+  await page.request.post(`/users/${owner}`, { form: { role: "editor", revision: "1" } });
+  await publish(page.request, entry);
   const history = `/history?entry=${entry.split("/").pop()}`;
   await page.setViewportSize({ width: 390, height: 800 });
   for (const path of ["/login", "/entries", entry, history, "/history/1", "/users", "/users/new"]) {

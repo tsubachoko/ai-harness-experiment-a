@@ -1,7 +1,20 @@
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type APIRequestContext, test as base, expect, type Page } from "@playwright/test";
+import { integrityProblems } from "../integrity";
 import { removeDir, type Server, startServer } from "./server";
 
 type Launch = (dataDir?: string) => Promise<Server>;
+
+/** サーバーを止め、残ったデータの履歴と本体が一致すること（F-HIST-6）を確かめてから消す。 */
+async function finish(server: Server) {
+  await server.stop();
+  const db = new DatabaseSync(join(server.dataDir, "cms.sqlite"));
+  const problems = integrityProblems(db);
+  db.close();
+  removeDir(server.dataDir);
+  expect(problems, "履歴と本体の不一致").toEqual([]);
+}
 
 /** ワーカーごとに空のデータで 1 つ起動する。テストは uniqueSlug で互いのデータを避ける。 */
 export const test = base.extend<{ cleanConsole: undefined; launch: Launch }, { server: Server }>({
@@ -10,8 +23,7 @@ export const test = base.extend<{ cleanConsole: undefined; launch: Launch }, { s
     async ({}, use) => {
       const server = await startServer();
       await use(server);
-      await server.stop();
-      removeDir(server.dataDir);
+      await finish(server);
     },
     { scope: "worker" },
   ],
@@ -25,10 +37,10 @@ export const test = base.extend<{ cleanConsole: undefined; launch: Launch }, { s
       servers.push(server);
       return server;
     });
-    for (const server of servers) {
-      await server.stop();
-      removeDir(server.dataDir);
-    }
+    // 同じ DATA_DIR で起動し直すテストがあるので、すべて止めてから確かめる
+    for (const server of servers) await server.stop();
+    for (const server of new Map(servers.map((server) => [server.dataDir, server])).values())
+      await finish(server);
   },
   // 画面が正しく見えていても、スクリプトの例外や欠けたファイルがあれば失敗させる
   cleanConsole: [
@@ -86,9 +98,17 @@ export async function createEntry(
   return response.headers().location as string;
 }
 
+/** 画面を通さずに公開する。 */
+export async function publish(request: APIRequestContext, path: string, version = 1) {
+  const form = { intent: "publish", version: String(version) };
+  const response = await request.post(path, { form, maxRedirects: 0 });
+  expect(response.status(), await response.text()).toBe(302);
+}
+
 export const error = (page: Page) => page.getByTestId("message-error");
 export const success = (page: Page) => page.getByTestId("message-success");
 export const row = (page: Page, slug: string) =>
   page.locator(`[data-testid="entry-row"][data-slug="${slug}"]`);
+export const publicState = (page: Page) => page.getByTestId("entry-public-state");
 export const userRow = (page: Page, username: string) =>
   page.locator(`[data-testid="user-row"][data-username="${username}"]`);

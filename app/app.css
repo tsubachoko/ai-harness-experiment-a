@@ -9,6 +9,8 @@
   --on-accent: light-dark(#fff, #10151d);
   --good: light-dark(#17683a, #7fd6a2);
   --good-bg: light-dark(#e3f4ea, #17301f);
+  --warn: light-dark(#8a4b00, #f2c078);
+  --warn-bg: light-dark(#fdf0dc, #35270f);
   --bad: light-dark(#ad1f1f, #ff9d9d);
   --bad-bg: light-dark(#fdeaea, #3a1a1c);
   font:
@@ -158,6 +160,8 @@ button:disabled {
 .field,
 fieldset {
   display: grid;
+  /* 中身の幅に合わせて列が広がらないように */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.3rem;
   width: 100%;
   min-width: 0;
@@ -174,6 +178,7 @@ fieldset {
 
 .field select {
   justify-self: start;
+  max-width: 100%;
 }
 
 [aria-invalid="true"] {
@@ -253,6 +258,12 @@ pre {
   font-size: 0.875rem;
 }
 
+.filters .check {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -290,10 +301,34 @@ td time {
   border-radius: 1rem;
 }
 
-.badge.on {
+.badge.on,
+.badge.published {
   color: var(--good);
   background: var(--good-bg);
   border-color: currentColor;
+}
+
+.badge.stale {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: currentColor;
+}
+
+.publication {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.publication p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  margin: 0 0 1.25rem;
 }
 
 .empty {

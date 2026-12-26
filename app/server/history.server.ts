@@ -25,7 +25,7 @@ const COLUMNS = `h.id, h.at, h.actor, h.target_type AS targetType, h.target_id A
   h.target, h.operation, h.version`;
 
 /** 変更本体と同じトランザクションの中で呼ぶこと。 */
-export function record(db: DatabaseSync, row: Omit<HistoryRow, "id">, changes: Change[]): void {
+export function record(db: DatabaseSync, row: Omit<HistoryRow, "id">, changes: Change[]): number {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO history (at, actor, target_type, target_id, target, operation, version)
@@ -36,11 +36,12 @@ export function record(db: DatabaseSync, row: Omit<HistoryRow, "id">, changes: C
     "INSERT INTO history_changes (history_id, field, before, after) VALUES (?, ?, ?, ?)",
   );
   for (const { field, before, after } of changes) insert.run(lastInsertRowid, field, before, after);
+  return Number(lastInsertRowid);
 }
 
-type Values = Record<string, string>;
+type Values = Record<string, string | null>;
 
-/** 値が変わった属性だけを返す。作成は before、削除は after を null にする。 */
+/** 値が変わった属性だけを返す。作成は before、削除は after を null にする。属性の null は「値がない」。 */
 export function diff(before: Values | null, after: Values | null): Change[] {
   return Object.keys(after ?? before ?? {})
     .map((field) => ({ field, before: before?.[field] ?? null, after: after?.[field] ?? null }))

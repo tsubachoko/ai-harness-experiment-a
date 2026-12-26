@@ -1,4 +1,14 @@
-import { createEntry, error, expect, logIn, success, test, uniqueSlug } from "./fixtures";
+import {
+  createEntry,
+  error,
+  expect,
+  logIn,
+  publicState,
+  publish,
+  success,
+  test,
+  uniqueSlug,
+} from "./fixtures";
 
 test.beforeEach(({ page }) => logIn(page.request, "editor"));
 
@@ -27,7 +37,8 @@ test("F-HIST-1, F-HIST-3, F-HIST-4: 履歴を確認し、過去の内容に復�
 
 test("F-HIST-4: 削除済みの復元は、slug が再利用されていない場合だけできる", async ({ page }) => {
   const slug = uniqueSlug();
-  const path = await createEntry(page.request, slug, { published: "on" });
+  const path = await createEntry(page.request, slug);
+  await publish(page.request, path);
   await page.request.post(path, { form: { intent: "delete" } });
   const blocker = await createEntry(page.request, slug);
 
@@ -41,8 +52,8 @@ test("F-HIST-4: 削除済みの復元は、slug が再利用されていない�
   await page.request.post(blocker, { form: { intent: "delete" } });
   await page.goto(`/history?entry=${path.split("/").pop()}`);
   await restore.click();
-  await expect(success(page)).toContainText("公開は OFF");
-  await expect(page.getByTestId("entry-publish")).not.toBeChecked();
+  await expect(success(page)).toContainText("非公開で、担当者はあなたです");
+  await expect(publicState(page)).toHaveAttribute("data-state", "unpublished");
 });
 
 test("F-HIST-2: 種別・対象・操作者で絞り込み、ページを移っても条件を保つ", async ({
