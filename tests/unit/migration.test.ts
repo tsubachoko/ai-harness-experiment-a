@@ -96,7 +96,7 @@ describe("N-7: 旧仕様のデータの移行", () => {
   it("移行後も、更新・公開・移行前の履歴からの復元ができ、削除済みの id を再利用しない", () => {
     const db = openDatabase(dir);
     const admin = getUser(db, "admin")?.id as number;
-    const id = listEntries(db, "pub-pretty")[0]?.id as number;
+    const id = listEntries(db, { query: "pub-pretty" })[0]?.id as number;
     const form = { name: "n", slug: "pub-pretty", body: "[9]", outputFormat: "pretty" };
     updateEntry(db, admin, id, { ...form, version: "2" });
     expect(getPublication(db, "pub-pretty")).toMatchObject({ version: 2 });
@@ -109,7 +109,10 @@ describe("N-7: 旧仕様のデータの移行", () => {
     expect(restored).toMatchObject({ name: "公開（整形）", version: 4, publishedVersion: 3 });
     expect(restored && publicState(restored)).toBe("stale");
 
+    // 旧仕様で削除されたエントリの担当者は admin とみなす
     const deleted = listHistory(db, { target: "deleted-one" }, 1).rows[0]?.id as number;
+    const editor = getUser(db, "editor")?.id as number;
+    expect(() => restoreEntry(db, editor, deleted)).toThrow("担当者は admin");
     const revived = restoreEntry(db, admin, deleted);
     expect(getEntry(db, revived.id)).toMatchObject({
       body: '"gone"',

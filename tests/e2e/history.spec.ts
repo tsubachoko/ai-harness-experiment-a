@@ -52,7 +52,7 @@ test("F-HIST-4: 削除済みの復元は、slug が再利用されていない�
   await page.request.post(blocker, { form: { intent: "delete" } });
   await page.goto(`/history?entry=${path.split("/").pop()}`);
   await restore.click();
-  await expect(success(page)).toContainText("非公開の状態");
+  await expect(success(page)).toContainText("非公開で、担当者はあなたです");
   await expect(publicState(page)).toHaveAttribute("data-state", "unpublished");
 });
 

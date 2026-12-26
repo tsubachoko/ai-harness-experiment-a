@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
+  type Actor,
+  canChange,
   type Entry,
   type EntryContent,
   type OutputFormat,
@@ -10,7 +12,7 @@ import { type RawForm, validateEntry } from "~/lib/validate";
 import { transaction } from "./db.server";
 import { Rejected } from "./errors.server";
 import { diff, getHistory, record, valueAt } from "./history.server";
-import { authorize } from "./users.server";
+import { authorize, listAssignees } from "./users.server";
 
 export type EntrySummary = Omit<
   Entry,
@@ -23,7 +25,10 @@ const SUMMARY = `e.id, e.name, e.slug, e.owner, e.version, p.version AS publishe
 const FULL = `${SUMMARY}, e.description, e.body, e.output_format AS outputFormat,
   e.output_envelope AS outputEnvelope, e.created_at AS createdAt`;
 
-export function listEntries(db: DatabaseSync, query = "", state: PublicState | "all" = "all") {
+export type EntryFilter = { query?: string; state?: PublicState | "all"; owner?: string };
+
+export function listEntries(db: DatabaseSync, filter: EntryFilter = {}) {
+  const { query = "", state = "all", owner } = filter;
   const needle = query.trim().toLowerCase();
   // SQLite の LIKE は ASCII しか大文字小文字を同一視しないので、名前の照合は JS で行う
   return (
@@ -35,6 +40,7 @@ export function listEntries(db: DatabaseSync, query = "", state: PublicState | "
     .filter(
       (entry) =>
         (state === "all" || entry.state === state) &&
+        (owner === undefined || entry.owner === owner) &&
         (entry.name.toLowerCase().includes(needle) || entry.slug.includes(needle)),
     );
 }
@@ -189,6 +195,14 @@ function existing(db: DatabaseSync, id: number): Entry {
   return entry;
 }
 
+function assertCanChange(actor: Actor, owner: string) {
+  if (!canChange(actor, owner))
+    throw new Rejected(
+      403,
+      `このエントリの担当者は ${owner} です。変更できるのは担当者と admin だけです`,
+    );
+}
+
 /** 画面を開いたあとに他者が保存していたら断る。seen は画面が読み込んだ時点のバージョン。 */
 function assertSeen(current: Entry, seen: string | undefined, lost: string) {
   if (seen !== String(current.version))
@@ -198,11 +212,51 @@ function assertSeen(current: Entry, seen: string | undefined, lost: string) {
     );
 }
 
-/** 変更があったかどうかを返す。raw.version は編集を始めた時点のバージョン。 */
+/**
+ * 担当者を変える。変更があったかどうかを返す。
+ * 担当者が変わっても version は増えないので、画面が読み込んだ時点の担当者 raw.loadedOwner と比べて、
+ * 選び直したときだけ変える。そうしないと、他の admin が先に変えた担当者を黙って戻してしまう。
+ */
+function changeOwner(db: DatabaseSync, actor: Actor, id: number, raw: RawForm): boolean {
+  const current = existing(db, id);
+  const { owner, loadedOwner = current.owner } = raw;
+  if (owner === undefined || owner === loadedOwner || owner === current.owner) return false;
+  if (actor.role !== "admin") throw new Rejected(403, "担当者を変更できるのは admin だけです");
+  if (loadedOwner !== current.owner)
+    throw new Rejected(
+      409,
+      `競合: 担当者が先に ${current.owner} へ変更されたため、保存しませんでした。最新の内容を読み込んでやり直してください`,
+    );
+  if (!listAssignees(db).includes(owner))
+    throw new Rejected(400, [
+      { field: "owner", message: "有効な editor または admin から選んでください" },
+    ]);
+  db.prepare("UPDATE entries SET owner = ? WHERE id = ?").run(owner, id);
+  record(
+    db,
+    {
+      at: new Date().toISOString(),
+      actor: actor.username,
+      targetType: "entry",
+      targetId: id,
+      target: current.slug,
+      operation: "owner",
+      version: current.version,
+    },
+    diff(encode(current), encode({ ...current, owner })),
+  );
+  return true;
+}
+
+/**
+ * 内容と担当者を保存し、変更があったかどうかを返す。
+ * raw.version は編集を始めた時点のバージョン。内容が変わったときだけ版を増やす。
+ */
 export function updateEntry(db: DatabaseSync, actorId: number, id: number, raw: RawForm): boolean {
   return transaction(db, () => {
-    const actor = authorize(db, actorId, "editor").username;
+    const actor = authorize(db, actorId, "editor");
     const current = existing(db, id);
+    assertCanChange(actor, current.owner);
     assertSeen(
       current,
       raw.version,
@@ -210,23 +264,25 @@ export function updateEntry(db: DatabaseSync, actorId: number, id: number, raw: 
     );
     const next = validated(raw);
     assertSlugFree(db, next.slug, id);
-    if (diff(encode(current), encode({ ...current, ...next })).length === 0) return false;
-    replace(db, current, next, actor, "update");
-    return true;
+    const edited = diff(encode(current), encode({ ...current, ...next })).length > 0;
+    if (edited) replace(db, current, next, actor.username, "update");
+    const reassigned = changeOwner(db, actor, id, raw);
+    return edited || reassigned;
   });
 }
 
 export function deleteEntry(db: DatabaseSync, actorId: number, id: number): string {
   return transaction(db, () => {
-    const actor = authorize(db, actorId, "editor").username;
+    const actor = authorize(db, actorId, "editor");
     const current = existing(db, id);
+    assertCanChange(actor, current.owner);
     // 公開版は外部キーの CASCADE で一緒に消える
     db.prepare("DELETE FROM entries WHERE id = ?").run(id);
     record(
       db,
       {
         at: new Date().toISOString(),
-        actor,
+        actor: actor.username,
         targetType: "entry",
         targetId: id,
         target: current.slug,
@@ -269,8 +325,9 @@ export function publishEntry(
   seen: string | undefined,
 ): { version: number; changed: boolean } {
   return transaction(db, () => {
-    const actor = authorize(db, actorId, "editor").username;
+    const actor = authorize(db, actorId, "editor");
     const current = existing(db, id);
+    assertCanChange(actor, current.owner);
     assertSeen(
       current,
       seen,
@@ -278,7 +335,7 @@ export function publishEntry(
     );
     const { version } = current;
     if (current.publishedVersion === version) return { version, changed: false };
-    const historyId = recordPublication(db, current, actor, version);
+    const historyId = recordPublication(db, current, actor.username, version);
     db.prepare(
       `INSERT OR REPLACE INTO publications (entry_id, version, body, saved_at, history_id)
        VALUES (?, ?, ?, ?, ?)`,
@@ -290,22 +347,44 @@ export function publishEntry(
 /** 変更があったかどうかを返す。 */
 export function unpublishEntry(db: DatabaseSync, actorId: number, id: number): boolean {
   return transaction(db, () => {
-    const actor = authorize(db, actorId, "editor").username;
+    const actor = authorize(db, actorId, "editor");
     const current = existing(db, id);
+    assertCanChange(actor, current.owner);
     if (current.publishedVersion === null) return false;
-    recordPublication(db, current, actor, null);
+    recordPublication(db, current, actor.username, null);
     db.prepare("DELETE FROM publications WHERE entry_id = ?").run(id);
     return true;
   });
 }
 
+/** 復元できる人を決める担当者。削除済みなら、削除した時点の担当者。 */
+function ownerToRestore(db: DatabaseSync, id: number): string {
+  const row =
+    db.prepare("SELECT owner FROM entries WHERE id = ?").get(id) ??
+    db
+      .prepare(
+        `SELECT c.before AS owner FROM history h
+         JOIN history_changes c ON c.history_id = h.id AND c.field = 'owner'
+         WHERE h.target_type = 'entry' AND h.target_id = ? AND h.operation = 'delete'
+         ORDER BY h.id DESC LIMIT 1`,
+      )
+      .get(id);
+  // 旧仕様のうちに削除されたエントリには記録がない。移行の規則に合わせて admin とみなす
+  return (row?.owner as string | undefined) ?? "admin";
+}
+
+export const canRestore = (db: DatabaseSync, user: Actor, entryId: number) =>
+  canChange(user, ownerToRestore(db, entryId));
+
 /** 履歴の 1 行が示す時点の内容を、新しいバージョンとして保存する。 */
 export function restoreEntry(db: DatabaseSync, actorId: number, historyId: number) {
   return transaction(db, () => {
-    const actor = authorize(db, actorId, "editor").username;
+    const user = authorize(db, actorId, "editor");
+    const actor = user.username;
     const row = getHistory(db, historyId);
     if (row?.targetType !== "entry") throw new Rejected(404, "復元できる履歴が見つかりません");
     const id = row.targetId;
+    assertCanChange(user, ownerToRestore(db, id));
     const content = {
       name: valueAt(db, row, "name"),
       description: valueAt(db, row, "description"),

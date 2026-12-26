@@ -246,8 +246,10 @@ test("スクリプトが動き出す前の入力も失わない", async ({ page 
   });
   await page.goto("/entries", { waitUntil: "commit" });
   await page.getByTestId("entry-search").fill(slug);
+  await page.getByTestId("entry-state-filter").selectOption("unpublished");
+  await page.getByTestId("entry-mine").check();
   release();
-  await expect(page).toHaveURL(new RegExp(`q=${slug}`));
+  await expect(page).toHaveURL(new RegExp(`q=${slug}&state=unpublished&mine=on`));
   await expect(page.getByTestId("entry-row")).toHaveCount(1);
   await expect(page.getByTestId("entry-search")).toHaveValue(slug);
 });

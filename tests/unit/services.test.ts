@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "~/server/db.server";
 import {
+  canRestore,
   createEntry,
   deleteEntry,
   getEntry,
@@ -120,7 +121,7 @@ describe("エントリ", () => {
   it("名前と slug を大文字小文字の区別なく検索し、記号は文字どおり扱う", () => {
     createEntry(db, editor, form({ name: "Éclair 100%", slug: "one" }));
     createEntry(db, editor, form({ name: "other", slug: "two-x" }));
-    const slugs = (query: string) => listEntries(db, query).map((entry) => entry.slug);
+    const slugs = (query: string) => listEntries(db, { query }).map((entry) => entry.slug);
     expect(slugs("éCLAIR")).toEqual(["one"]);
     expect(slugs("TWO")).toEqual(["two-x"]);
     expect(slugs("%")).toEqual(["one"]);
@@ -135,7 +136,7 @@ describe("エントリ", () => {
     publish(stale);
     update(stale, { slug: "stale", body: "[2]" });
     for (const state of ["published", "stale", "unpublished"] as const)
-      expect(listEntries(db, "", state).map((entry) => entry.slug)).toEqual([state]);
+      expect(listEntries(db, { state }).map((entry) => entry.slug)).toEqual([state]);
     expect(listEntries(db)).toHaveLength(3);
   });
 
@@ -210,6 +211,152 @@ describe("公開版", () => {
     expect(getPublication(db, "first")).toBeNull();
     for (const run of [() => publish(id), () => unpublishEntry(db, editor, id)])
       expect(rejection(run).status).toBe(409);
+  });
+});
+
+describe("担当者", () => {
+  let other: number;
+  beforeEach(() => {
+    const input = { username: "other", password: "12345678", role: "editor", active: "on" };
+    createUser(db, admin, input);
+    other = idOf("other");
+  });
+  const assign = (id: number, owner: string, extra = {}) =>
+    updateEntry(db, admin, id, form({ version: versionOf(id), owner, ...extra }));
+
+  it("F-OWN-2, F-OWN-3: 担当でない editor の変更をすべて拒否し、admin には許す", () => {
+    const id = createEntry(db, editor, form());
+    const created = lastHistory()?.id as number;
+    const operations = (actor: number) => [
+      () => updateEntry(db, actor, id, form({ version: versionOf(id), name: `by ${actor}` })),
+      () => publishEntry(db, actor, id, versionOf(id)),
+      () => unpublishEntry(db, actor, id),
+      () => restoreEntry(db, actor, created),
+      () => deleteEntry(db, actor, id),
+    ];
+    const total = listHistory(db, {}, 1).total;
+    for (const run of operations(other)) {
+      const { status, text } = rejection(run);
+      expect(status).toBe(403);
+      expect(text).toContain("担当者は editor");
+    }
+    expect(listHistory(db, {}, 1).total).toBe(total);
+    for (const run of operations(admin)) run();
+    expect(listHistory(db, {}, 1).total).toBe(total + 5);
+  });
+
+  it("F-OWN-3, F-OWN-4: admin が担当者を変えると履歴に残り、版と更新日時は変わらない", () => {
+    const id = createEntry(db, editor, form());
+    const { updatedAt } = getEntry(db, id) ?? {};
+    expect(assign(id, "other")).toBe(true);
+    expect(getEntry(db, id)).toMatchObject({
+      owner: "other",
+      version: 1,
+      updatedAt,
+      updatedBy: "editor",
+    });
+    expect(lastHistory()).toMatchObject({ operation: "owner", actor: "admin", version: 1 });
+    expect(lastHistory()?.changes).toEqual([{ field: "owner", before: "editor", after: "other" }]);
+    expect(rejection(() => update(id, { name: "x" })).status).toBe(403);
+    expect(updateEntry(db, other, id, form({ version: "1", name: "x" }))).toBe(true);
+    expect(assign(id, "other", { name: "x" })).toBe(false);
+  });
+
+  it("内容と担当者を同時に変えると、それぞれを記録する。どちらかが不正なら両方残さない", () => {
+    const id = createEntry(db, editor, form());
+    assign(id, "other", { name: "New" });
+    expect(
+      listHistory(db, { entryId: id }, 1).rows.map(({ operation, version }) => [
+        operation,
+        version,
+      ]),
+    ).toEqual([
+      ["owner", 2],
+      ["update", 2],
+      ["create", 1],
+    ]);
+    expect(rejection(() => assign(id, "viewer", { name: "x" })).status).toBe(400);
+    expect(rejection(() => assign(id, "admin", { name: "" })).status).toBe(400);
+    expect(getEntry(db, id)).toMatchObject({ name: "New", owner: "other", version: 2 });
+  });
+
+  it("F-OWN-3: 担当者にできるのは、有効な editor と admin だけ", () => {
+    const id = createEntry(db, editor, form());
+    updateUser(db, admin, "other", { role: "editor", revision: "1" });
+    for (const owner of ["other", "viewer", "nobody", ""])
+      expect(rejection(() => assign(id, owner)).status, owner).toBe(400);
+    expect(assign(id, "admin")).toBe(true);
+  });
+
+  it("F-OWN-3: editor は、自分の担当でも担当者を変更できない", () => {
+    const id = createEntry(db, editor, form());
+    const { status, text } = rejection(() => update(id, { owner: "other", name: "x" }));
+    expect(status).toBe(403);
+    expect(text).toContain("admin だけ");
+    expect(getEntry(db, id)).toMatchObject({ owner: "editor", name: "Name" });
+    expect(createEntry(db, editor, form({ slug: "mine", owner: "admin" }))).toBeGreaterThan(id);
+    expect(listEntries(db, { owner: "admin" })).toEqual([]);
+  });
+
+  it("画面を開いたあとに変わった担当者を、別の項目の保存で元に戻さない", () => {
+    const id = createEntry(db, editor, form());
+    assign(id, "other");
+    // 担当者が editor のときに開いた画面から、名前だけを変えて保存する
+    assign(id, "editor", { loadedOwner: "editor", name: "New" });
+    expect(getEntry(db, id)).toMatchObject({ owner: "other", name: "New" });
+    const { status, text } = rejection(() => assign(id, "admin", { loadedOwner: "editor" }));
+    expect(status).toBe(409);
+    expect(text).toContain("競合");
+  });
+
+  it("F-OWN-5: 担当者の無効化・降格では担当は変わらず、admin だけが変更できる", () => {
+    const id = createEntry(db, other, form());
+    updateUser(db, admin, "other", { role: "viewer", active: "on", revision: "1" });
+    expect(getEntry(db, id)?.owner).toBe("other");
+    expect(rejection(() => deleteEntry(db, other, id)).status).toBe(403);
+    updateUser(db, admin, "other", { role: "editor", revision: "2" });
+    expect(getEntry(db, id)?.owner).toBe("other");
+    expect(rejection(() => deleteEntry(db, other, id)).status).toBe(401);
+    expect(rejection(() => update(id, { name: "x" })).status).toBe(403);
+    // 担当者はそのままでも、admin は内容を変えられる
+    expect(assign(id, "other", { name: "x" })).toBe(true);
+    expect(assign(id, "editor", { name: "x" })).toBe(true);
+    expect(update(id, { name: "y" })).toBe(true);
+  });
+
+  it("F-OWN-7: 削除済みは、削除時点の担当者か admin が復元でき、復元した人の担当になる", () => {
+    const id = createEntry(db, editor, form());
+    const created = lastHistory()?.id as number;
+    assign(id, "other");
+    deleteEntry(db, admin, id);
+    const deleted = lastHistory()?.id as number;
+    // 削除した人や、過去の担当者ではなく、削除時点の担当者で決まる
+    for (const row of [created, deleted]) {
+      expect(rejection(() => restoreEntry(db, editor, row)).status).toBe(403);
+      expect(canRestore(db, { username: "editor", role: "editor" }, id)).toBe(false);
+    }
+    expect(canRestore(db, { username: "other", role: "editor" }, id)).toBe(true);
+    expect(canRestore(db, { username: "other", role: "viewer" }, id)).toBe(false);
+    restoreEntry(db, other, created);
+    expect(getEntry(db, id)).toMatchObject({ owner: "other", publishedVersion: null });
+    deleteEntry(db, other, id);
+    restoreEntry(db, admin, deleted);
+    expect(getEntry(db, id)?.owner).toBe("admin");
+    // 削除されていなければ、admin が復元しても担当者は変わらない
+    assign(id, "other");
+    restoreEntry(db, admin, created);
+    expect(getEntry(db, id)?.owner).toBe("other");
+  });
+
+  it("F-OWN-6: 担当者・検索・公開状態の絞り込みを同時に使える", () => {
+    const mine = createEntry(db, editor, form({ slug: "a-mine" }));
+    publish(mine);
+    createEntry(db, editor, form({ slug: "a-draft" }));
+    publishEntry(db, other, createEntry(db, other, form({ slug: "a-other" })), "1");
+    const slugs = (filter: object) => listEntries(db, filter).map((entry) => entry.slug);
+    expect(slugs({ owner: "editor" }).sort()).toEqual(["a-draft", "a-mine"]);
+    expect(slugs({ owner: "editor", state: "published", query: "a-" })).toEqual(["a-mine"]);
+    expect(slugs({ owner: "editor", query: "other" })).toEqual([]);
   });
 });
 
@@ -306,11 +453,21 @@ describe("履歴と復元", () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return Math.floor((seed / 2147483648) * n);
     };
+    const names = ["admin", "editor", "other"];
+    createUser(db, admin, {
+      username: "other",
+      password: "12345678",
+      role: "editor",
+      active: "on",
+    });
     const ids = new Set<number>();
     const done: Record<string, number> = {};
-    const tryRun = (label: string, run: () => unknown) => {
+    /** actor が id のエントリを操作する。担当でない editor の操作が通ったら失敗させる。 */
+    const tryRun = (label: string, run: () => unknown, actor = "admin", id = 0) => {
+      const owner = getEntry(db, id)?.owner;
       try {
         run();
+        if (owner) expect(["admin", owner], label).toContain(actor);
         done[label] = (done[label] ?? 0) + 1;
       } catch (error) {
         if (!(error instanceof Rejected)) throw error;
@@ -324,25 +481,37 @@ describe("履歴と復元", () => {
       outputFormat: random(2) ? "pretty" : "minified",
       outputEnvelope: random(2) ? "on" : undefined,
     });
-    for (let step = 0; step < 700; step++) {
+    for (let step = 0; step < 1200; step++) {
       const id = [...ids][random(ids.size)] ?? 0;
       const kind = random(13);
-      if (kind < 2) tryRun("create", () => ids.add(createEntry(db, editor, input())));
+      const name = names[random(3)] as string;
+      const actor = idOf(name);
+      const run = (label: string, operation: () => unknown) => tryRun(label, operation, name, id);
+      const changed = (result: boolean) => {
+        if (!result) throw new Rejected(409, "変更なし");
+      };
+      if (kind < 2) tryRun("create", () => ids.add(createEntry(db, actor, input())));
+      else if (kind < 5)
+        run("update", () => updateEntry(db, actor, id, { ...input(), version: versionOf(id) }));
       else if (kind < 6)
-        tryRun("update", () => updateEntry(db, admin, id, { ...input(), version: versionOf(id) }));
-      else if (kind < 7) tryRun("delete", () => deleteEntry(db, editor, id));
+        run("owner", () => {
+          const entry = getEntry(db, id);
+          if (!entry) throw new Rejected(409, "削除済み");
+          const { name, slug, description, body, outputFormat } = entry;
+          const outputEnvelope = String(entry.outputEnvelope);
+          const same = { name, slug, description, body, outputFormat, outputEnvelope };
+          const owner = names[random(3)];
+          changed(updateEntry(db, actor, id, { ...same, owner, version: versionOf(id) }));
+          expect(name === entry.name && getEntry(db, id)?.version).toBe(entry.version);
+        });
+      else if (kind < 7) run("delete", () => deleteEntry(db, actor, id));
       else if (kind < 9)
-        tryRun("publish", () => {
-          if (!publish(id).changed) throw new Rejected(409, "変更なし");
-        });
-      else if (kind < 10)
-        tryRun("unpublish", () => {
-          if (!unpublishEntry(db, editor, id)) throw new Rejected(409, "変更なし");
-        });
+        run("publish", () => changed(publishEntry(db, actor, id, versionOf(id)).changed));
+      else if (kind < 10) run("unpublish", () => changed(unpublishEntry(db, actor, id)));
       else
-        tryRun("restore", () => restoreEntry(db, editor, 1 + random(listHistory(db, {}, 1).total)));
+        tryRun("restore", () => restoreEntry(db, actor, 1 + random(listHistory(db, {}, 1).total)));
     }
-    for (const label of ["create", "update", "delete", "restore", "publish", "unpublish"])
+    for (const label of ["create", "update", "delete", "restore", "publish", "unpublish", "owner"])
       expect(done[label], label).toBeGreaterThan(10);
     expect(integrityProblems(db)).toEqual([]);
   });

@@ -3,7 +3,7 @@ import { Form, Link } from "react-router";
 import { EntryForm } from "~/components/entry-form";
 import { Messages } from "~/components/messages";
 import { PublicationPanel } from "~/components/public-state";
-import { hasRole } from "~/lib/model";
+import { canChange, hasRole } from "~/lib/model";
 import { getDb } from "~/server/db.server";
 import {
   deleteEntry,
@@ -22,6 +22,7 @@ import {
   requireUser,
   withFlash,
 } from "~/server/http.server";
+import { listAssignees } from "~/server/users.server";
 import type { Route } from "./+types/entry-edit";
 
 export { ErrorScreen as ErrorBoundary } from "~/components/messages";
@@ -40,7 +41,9 @@ export async function loader({ request, params }: Route.LoaderArgs) {
     );
   return withFlash(request, {
     entry,
-    canEdit: hasRole(user, "editor"),
+    canEdit: canChange(user, entry.owner),
+    isEditor: hasRole(user, "editor"),
+    assignees: hasRole(user, "admin") ? listAssignees(getDb()) : undefined,
     created: formatDate(entry.createdAt),
     updated: formatDate(entry.updatedAt),
   });
@@ -83,7 +86,7 @@ export async function action({ request, params }: Route.ActionArgs) {
 }
 
 export default function EntryEdit({ loaderData, actionData }: Route.ComponentProps) {
-  const { entry, canEdit, created, updated, success } = loaderData;
+  const { entry, canEdit, isEditor, assignees, created, updated, success } = loaderData;
   return (
     <main className="page">
       <div className="title">
@@ -108,7 +111,12 @@ export default function EntryEdit({ loaderData, actionData }: Route.ComponentPro
         </dd>
         <dt>作成</dt>
         <dd>{created}</dd>
+        <dt>担当者</dt>
+        <dd>{entry.owner}</dd>
       </dl>
+      {isEditor && !canEdit && (
+        <p className="notice">担当者は {entry.owner} です。変更できるのは担当者と admin だけです。</p>
+      )}
       <PublicationPanel
         entry={entry}
         // 保存を断られた画面に見えているのは最新の内容ではないので、最新を公開させない
@@ -120,6 +128,7 @@ export default function EntryEdit({ loaderData, actionData }: Route.ComponentPro
         entry={entry}
         values={actionData?.values}
         issues={actionData?.issues}
+        assignees={assignees}
         readOnly={!canEdit}
       />
     </main>

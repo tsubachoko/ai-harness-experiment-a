@@ -255,6 +255,12 @@ pre {
   font-size: 0.875rem;
 }
 
+.filters .check {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -316,6 +322,10 @@ td time {
 .publication p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.notice {
+  margin: 0 0 1.25rem;
 }
 
 .empty {

@@ -9,8 +9,10 @@ export function EntryForm(props: {
   values?: RawForm;
   issues?: Issue[];
   readOnly?: boolean;
+  /** 担当者に選べるユーザー名。渡したときだけ選択欄を出す。 */
+  assignees?: string[];
 }) {
-  const { entry, values, issues, readOnly } = props;
+  const { entry, values, issues, readOnly, assignees } = props;
   const saving = useNavigation().formData?.get("intent") === "save";
   const text = (name: "name" | "slug" | "description" | "body") =>
     values ? values[name] : entry?.[name];
@@ -101,11 +103,52 @@ export function EntryForm(props: {
           </p>
         )}
       </fieldset>
+      {entry && assignees && (
+        // key: 他の admin の変更を読み込んだとき、選択欄も合わせる
+        <OwnerField
+          key={entry.owner}
+          owner={entry.owner}
+          values={values}
+          issues={issues}
+          assignees={assignees}
+        />
+      )}
       {!readOnly && (
         <button type="submit" className="primary" data-testid="entry-save" disabled={saving}>
           {saving ? "保存中…" : "保存"}
         </button>
       )}
     </Form>
+  );
+}
+
+function OwnerField(props: {
+  owner: string;
+  assignees: string[];
+  values?: RawForm;
+  issues?: Issue[];
+}) {
+  const { owner, assignees, values, issues } = props;
+  return (
+    <>
+      <input type="hidden" name="loadedOwner" value={values?.loadedOwner ?? owner} />
+      <Field
+        name="owner"
+        label="担当者"
+        hint="担当者と admin だけが、このエントリを変更できます。担当者だけを変えて保存しても、バージョンは増えません"
+        issues={issues}
+      >
+        {(field) => (
+          <select {...field} data-testid="entry-owner" defaultValue={values?.owner ?? owner}>
+            {!assignees.includes(owner) && (
+              <option value={owner}>{owner}（無効、または viewer）</option>
+            )}
+            {assignees.map((username) => (
+              <option key={username}>{username}</option>
+            ))}
+          </select>
+        )}
+      </Field>
+    </>
   );
 }

@@ -18,21 +18,25 @@ export async function loader({ request }: Route.LoaderArgs) {
   const query = params.get("q") ?? "";
   const requested = params.get("state");
   const state: PublicState | "all" = PUBLIC_STATES.find((value) => value === requested) ?? "all";
+  const mine = params.has("mine");
   const db = getDb();
   return withFlash(request, {
     canEdit: hasRole(user, "editor"),
     query,
     state,
+    mine,
     total: countEntries(db),
-    entries: listEntries(db, query, state).map((entry) => ({
-      ...entry,
-      updated: formatDate(entry.updatedAt),
-    })),
+    entries: listEntries(db, { query, state, owner: mine ? user.username : undefined }).map(
+      (entry) => ({
+        ...entry,
+        updated: formatDate(entry.updatedAt),
+      }),
+    ),
   });
 }
 
 export default function Entries({ loaderData }: Route.ComponentProps) {
-  const { canEdit, query, state, total, entries, success } = loaderData;
+  const { canEdit, query, state, mine, total, entries, success } = loaderData;
   return (
     <main className="page">
       <div className="title">
@@ -44,7 +48,7 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
         )}
       </div>
       <Messages success={success} />
-      <Filters query={query} state={state} />
+      <Filters query={query} state={state} mine={mine} />
       <p className="hint" role="status">
         {total} 件中 {entries.length} 件を表示（更新日時の新しい順）
       </p>
@@ -98,11 +102,13 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
   );
 }
 
-function Filters({ query, state }: { query: string; state: PublicState | "all" }) {
+function Filters(props: { query: string; state: PublicState | "all"; mine: boolean }) {
+  const { query, state, mine } = props;
   const submit = useSubmit();
   const form = useRef<HTMLFormElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const select = useRef<HTMLSelectElement>(null);
+  const checkbox = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const apply = (delay: number) => {
@@ -113,17 +119,22 @@ function Filters({ query, state }: { query: string; state: PublicState | "all" }
   const started = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: 条件が変わったときだけ動かす
   useEffect(() => {
-    if (!search.current || !select.current) return;
+    if (!search.current || !select.current || !checkbox.current) return;
     if (!started.current) {
       started.current = true;
       // スクリプトが動き出す前に入力されていたら、その条件で絞り込む
-      if (search.current.value !== query || select.current.value !== state) apply(0);
+      const untouched =
+        search.current.value === query &&
+        select.current.value === state &&
+        checkbox.current.checked === mine;
+      if (!untouched) apply(0);
       return;
     }
     // 「戻る」などで条件が変わったら入力欄を合わせる。入力中の文字は上書きしない
     if (document.activeElement !== search.current) search.current.value = query;
     select.current.value = state;
-  }, [query, state]);
+    checkbox.current.checked = mine;
+  }, [query, state, mine]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -157,6 +168,17 @@ function Filters({ query, state }: { query: string; state: PublicState | "all" }
             </option>
           ))}
         </select>
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          name="mine"
+          ref={checkbox}
+          defaultChecked={mine}
+          onChange={() => apply(0)}
+          data-testid="entry-mine"
+        />
+        自分の担当のみ
       </label>
       <button type="submit">絞り込む</button>
     </Form>

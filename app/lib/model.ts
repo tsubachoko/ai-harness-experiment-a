@@ -41,6 +41,7 @@ export function publicState(entry: Pick<Entry, "version" | "publishedVersion">):
 }
 
 export type User = { id: number; username: string; role: Role; active: boolean };
+export type Actor = Pick<User, "username" | "role">;
 
 export type TargetType = "entry" | "user";
 export type Operation =
@@ -91,6 +92,10 @@ export const FIELD_LABELS: Record<string, string> = {
 
 const RANK: Record<Role, number> = { viewer: 0, editor: 1, admin: 2 };
 export const hasRole = (user: { role: Role }, required: Role) => RANK[user.role] >= RANK[required];
+
+/** エントリを変更できるのは、担当者である editor と admin だけ。 */
+export const canChange = (user: Actor, owner: string) =>
+  user.role === "admin" || (user.role === "editor" && user.username === owner);
 
 /** 操作が受け付けられなかった理由。field があれば、その入力項目の問題。 */
 export type Issue = { field?: string; message: string };
