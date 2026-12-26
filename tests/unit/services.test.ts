@@ -175,6 +175,7 @@ describe("公開版", () => {
       version: 1,
       body: '{"a":1}',
       savedAt,
+      publicationId: 2,
       outputFormat: "minified",
       outputEnvelope: true,
     });

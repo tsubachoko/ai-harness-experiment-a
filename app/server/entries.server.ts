@@ -60,6 +60,8 @@ export type Publication = Pick<
 > & {
   version: number;
   savedAt: string;
+  /** 公開の操作ごとに違う番号。同じ内容を公開し直しても変わる。 */
+  publicationId: number;
 };
 
 /** 公開エンドポイントが返すもの。本文と版は公開した時点、slug と出力設定は現在の値。 */
@@ -67,7 +69,7 @@ export function getPublication(db: DatabaseSync, slug: string): Publication | nu
   const row = db
     .prepare(
       `SELECT e.slug, e.output_format AS outputFormat, e.output_envelope AS outputEnvelope,
-         p.version, p.body, p.saved_at AS savedAt
+         p.version, p.body, p.saved_at AS savedAt, p.history_id AS publicationId
        FROM entries e JOIN publications p ON p.entry_id = e.id WHERE e.slug = ?`,
     )
     .get(slug);

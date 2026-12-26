@@ -229,6 +229,67 @@ test("F-LIST-1〜4: 一覧の表示・検索・絞り込み・並び順", async 
   await expect(page.getByTestId("entry-list")).toContainText("一致するエントリはありません");
 });
 
+test("F-API-1〜4: 応答が変わるまでは 304、変わったら古い ETag に 200、公開中でなければ 404 を返す", async ({
+  request,
+  page,
+}) => {
+  const slug = uniqueSlug("etag");
+  const url = `/api/public/${slug}`;
+  const get = (etag?: string, target = url) =>
+    request.get(target, { headers: etag ? { "If-None-Match": etag } : {} });
+  const path = await createEntry(page.request, slug, { body: "[1]" });
+  let version = 1;
+  const save = async (override: Record<string, string>) => {
+    const form = { ...entryForm(slug, override), intent: "save", version: String(version++) };
+    expect((await page.request.post(path, { form, maxRedirects: 0 })).status()).toBe(302);
+  };
+  expect((await get('W/"x"')).status()).toBe(404);
+  expect((await get("*")).status()).toBe(404);
+
+  const seen = new Map<string, string>();
+  /** いまの ETag が過去のどれとも違い、過去の ETag には 200 で本文を返すことを確かめる。 */
+  const expectChanged = async (label: string) => {
+    const fresh = await get();
+    const { etag } = fresh.headers();
+    expect(fresh.status(), label).toBe(200);
+    expect(etag, label).toMatch(/^W\/"[\w-]+"$/);
+    for (const [old, when] of seen) {
+      const response = await get(old);
+      expect(response.status(), `${when} の ETag を ${label} のあとに使う`).toBe(200);
+      expect(await response.text()).toBe(await fresh.text());
+    }
+    seen.set(etag as string, label);
+    const same = await get(etag);
+    expect(same.status(), label).toBe(304);
+    expect(same.headers().etag).toBe(etag);
+    expect((await same.body()).length).toBe(0);
+    return etag as string;
+  };
+  await publish(page.request, path, version);
+  const first = await expectChanged("公開");
+  await save({ body: "[2]" });
+  expect((await get(first)).status(), "公開していない変更").toBe(304);
+  await publish(page.request, path, version);
+  await expectChanged("公開版の更新");
+  await save({ body: "[2]", outputFormat: "minified" });
+  await expectChanged("出力形式");
+  await save({ body: "[2]", outputFormat: "minified", outputEnvelope: "on" });
+  await expectChanged("エンベロープ");
+  await save({ body: "[1]" });
+  await publish(page.request, path, version);
+  await expectChanged("最初と同じ内容の公開");
+
+  await page.request.post(path, { form: { intent: "unpublish" } });
+  for (const etag of [...seen.keys(), "*"]) {
+    const hidden = await get(etag);
+    const missing = await get(etag, "/api/public/no-such-slug");
+    expect([hidden.status(), await hidden.text()]).toEqual([404, await missing.text()]);
+    expect(hidden.headers().etag).toBeUndefined();
+  }
+  await publish(page.request, path, version);
+  await expectChanged("非公開にしたあとの再公開");
+});
+
 test("公開エンドポイントは GET 以外を受け付けない", async ({ request }) => {
   expect((await request.post("/api/public/x")).status()).toBe(405);
 });
