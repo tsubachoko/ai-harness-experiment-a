@@ -1,6 +1,7 @@
 import type { Browser } from "@playwright/test";
 import {
   createEntry,
+  entryForm,
   error,
   expect,
   logIn,
@@ -93,6 +94,27 @@ test("F-OWN-2〜5: 担当でない editor は閲覧だけ。admin が担当者�
   await owner.selectOption("editor");
   await admin.getByTestId("entry-save").click();
   await expect(currentOwner).toHaveText("editor");
+});
+
+test("F-OWN-3: 他の admin が変えた担当者を、開いたままの画面からの保存で戻さない", async ({
+  browser,
+  server,
+}) => {
+  const { username, admin } = await newEditor(browser, server.url);
+  const slug = uniqueSlug();
+  const path = await createEntry(admin.request, slug);
+  await admin.goto(path);
+  const form = { ...entryForm(slug), intent: "save", version: "1", owner: username };
+  await admin.request.post(path, { form });
+
+  // 公開すると画面のデータだけが新しくなる。選択欄もそれに合っていなければならない
+  await admin.getByTestId("entry-publish").click();
+  await expect(success(admin)).toContainText("公開しました");
+  await expect(admin.getByTestId("entry-owner")).toHaveValue(username);
+  await admin.getByTestId("entry-name").fill("名前だけ変更");
+  await admin.getByTestId("entry-save").click();
+  await expect(success(admin)).toContainText("保存しました");
+  await expect(admin.locator("dt:text-is('担当者') + dd")).toHaveText(username);
 });
 
 test("F-OWN-6: 自分の担当のみに絞り込み、検索・公開状態と同時に使える", async ({

@@ -315,7 +315,7 @@ test("スクリプトが動き出す前の入力も失わない", async ({ page 
   await expect(page.getByTestId("entry-search")).toHaveValue(slug);
 });
 
-test("JavaScript が動かなくても、保存とエラー表示ができる", async ({ browser, server }) => {
+test("JavaScript が動かなくても、保存・公開とエラー表示ができる", async ({ browser, server }) => {
   const context = await browser.newContext({ baseURL: server.url, javaScriptEnabled: false });
   await logIn(context.request, "editor");
   const page = await context.newPage();
@@ -332,5 +332,19 @@ test("JavaScript が動かなくても、保存とエラー表示ができる", 
   await expect(success(page)).toContainText("作成しました");
   await page.getByTestId("entry-publish").click();
   await expect(success(page)).toContainText("バージョン 1 を公開しました");
+
+  // 競合で断られた画面には自分の入力が見えている。見ていないバージョン 2 を公開させない（F-PUB-4）
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.getByTestId("entry-body").fill("[2]");
+  await other.getByTestId("entry-save").click();
+  await page.getByTestId("entry-body").fill("[3]");
+  for (const [button, message] of [
+    ["entry-save", "保存しませんでした"],
+    ["entry-publish", "公開しませんでした"],
+  ] as const) {
+    await page.getByTestId(button).click();
+    await expect(error(page)).toContainText(message);
+  }
   await context.close();
 });

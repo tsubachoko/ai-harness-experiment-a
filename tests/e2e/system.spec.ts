@@ -226,6 +226,14 @@ test("狭い画面でも、どの画面も横にはみ出さない", async ({ pa
     name: "W".repeat(100),
     body: JSON.stringify("x".repeat(500)),
   });
+  // 無効化された担当者は、選択欄に補足つきで出る
+  const owner = "w".repeat(32);
+  const user = { username: owner, password: "password-1", role: "editor", active: "on" };
+  await page.request.post("/users/new", { form: user });
+  const save = entryForm(slug, { name: "W".repeat(100), body: JSON.stringify("x".repeat(500)) });
+  await page.request.post(entry, { form: { ...save, intent: "save", version: "1", owner } });
+  await page.request.post(`/users/${owner}`, { form: { role: "editor", revision: "1" } });
+  await publish(page.request, entry);
   const history = `/history?entry=${entry.split("/").pop()}`;
   await page.setViewportSize({ width: 390, height: 800 });
   for (const path of ["/login", "/entries", entry, history, "/history/1", "/users", "/users/new"]) {

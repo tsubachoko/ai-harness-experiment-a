@@ -160,6 +160,8 @@ button:disabled {
 .field,
 fieldset {
   display: grid;
+  /* 中身の幅に合わせて列が広がらないように */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.3rem;
   width: 100%;
   min-width: 0;
@@ -176,6 +178,7 @@ fieldset {
 
 .field select {
   justify-self: start;
+  max-width: 100%;
 }
 
 [aria-invalid="true"] {
