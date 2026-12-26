@@ -36,7 +36,7 @@ export async function action({ request, params }: Route.ActionArgs) {
   await readForm(request);
   return attempt(request, () => {
     const entry = restoreEntry(getDb(), user.id, id);
-    const note = entry.revived ? "。公開は OFF の状態です" : "";
+    const note = entry.revived ? "。非公開の状態です" : "";
     return redirectWith(
       `/entries/${entry.id}`,
       `履歴の内容をバージョン ${entry.version} として復元しました${note}`,

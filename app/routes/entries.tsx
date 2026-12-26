@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Form, Link, useSubmit } from "react-router";
 import { Messages } from "~/components/messages";
-import { hasRole } from "~/lib/model";
+import { StateBadge } from "~/components/public-state";
+import { hasRole, PUBLIC_STATE_LABELS, PUBLIC_STATES, type PublicState } from "~/lib/model";
 import { getDb } from "~/server/db.server";
-import { countEntries, listEntries, type Visibility } from "~/server/entries.server";
+import { countEntries, listEntries } from "~/server/entries.server";
 import { formatDate, requireUser, withFlash } from "~/server/http.server";
 import type { Route } from "./+types/entries";
 
@@ -15,15 +16,15 @@ export async function loader({ request }: Route.LoaderArgs) {
   const user = await requireUser(request);
   const params = new URL(request.url).searchParams;
   const query = params.get("q") ?? "";
-  const raw = params.get("visibility");
-  const visibility: Visibility = raw === "published" || raw === "unpublished" ? raw : "all";
+  const requested = params.get("state");
+  const state: PublicState | "all" = PUBLIC_STATES.find((value) => value === requested) ?? "all";
   const db = getDb();
   return withFlash(request, {
     canEdit: hasRole(user, "editor"),
     query,
-    visibility,
+    state,
     total: countEntries(db),
-    entries: listEntries(db, query, visibility).map((entry) => ({
+    entries: listEntries(db, query, state).map((entry) => ({
       ...entry,
       updated: formatDate(entry.updatedAt),
     })),
@@ -31,7 +32,7 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export default function Entries({ loaderData }: Route.ComponentProps) {
-  const { canEdit, query, visibility, total, entries, success } = loaderData;
+  const { canEdit, query, state, total, entries, success } = loaderData;
   return (
     <main className="page">
       <div className="title">
@@ -43,7 +44,7 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
         )}
       </div>
       <Messages success={success} />
-      <Filters query={query} visibility={visibility} />
+      <Filters query={query} state={state} />
       <p className="hint" role="status">
         {total} 件中 {entries.length} 件を表示（更新日時の新しい順）
       </p>
@@ -58,14 +59,21 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
               <tr>
                 <th scope="col">名前</th>
                 <th scope="col">slug</th>
-                <th scope="col">状態</th>
+                <th scope="col">公開状態</th>
+                <th scope="col">担当者</th>
                 <th scope="col">更新日時</th>
                 <th scope="col">更新者</th>
               </tr>
             </thead>
             <tbody>
               {entries.map((entry) => (
-                <tr key={entry.id} data-testid="entry-row" data-slug={entry.slug}>
+                <tr
+                  key={entry.id}
+                  data-testid="entry-row"
+                  data-slug={entry.slug}
+                  data-state={entry.state}
+                  data-owner={entry.owner}
+                >
                   <td>
                     <Link to={`/entries/${entry.id}`}>{entry.name}</Link>
                   </td>
@@ -73,10 +81,9 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
                     <code>{entry.slug}</code>
                   </td>
                   <td>
-                    <span className={entry.published ? "badge on" : "badge"}>
-                      {entry.published ? "公開" : "非公開"}
-                    </span>
+                    <StateBadge state={entry.state} />
                   </td>
+                  <td>{entry.owner}</td>
                   <td>
                     <time dateTime={entry.updatedAt}>{entry.updated}</time>
                   </td>
@@ -91,7 +98,7 @@ export default function Entries({ loaderData }: Route.ComponentProps) {
   );
 }
 
-function Filters({ query, visibility }: { query: string; visibility: Visibility }) {
+function Filters({ query, state }: { query: string; state: PublicState | "all" }) {
   const submit = useSubmit();
   const form = useRef<HTMLFormElement>(null);
   const search = useRef<HTMLInputElement>(null);
@@ -110,13 +117,13 @@ function Filters({ query, visibility }: { query: string; visibility: Visibility 
     if (!started.current) {
       started.current = true;
       // スクリプトが動き出す前に入力されていたら、その条件で絞り込む
-      if (search.current.value !== query || select.current.value !== visibility) apply(0);
+      if (search.current.value !== query || select.current.value !== state) apply(0);
       return;
     }
     // 「戻る」などで条件が変わったら入力欄を合わせる。入力中の文字は上書きしない
     if (document.activeElement !== search.current) search.current.value = query;
-    select.current.value = visibility;
-  }, [query, visibility]);
+    select.current.value = state;
+  }, [query, state]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
@@ -136,10 +143,19 @@ function Filters({ query, visibility }: { query: string; visibility: Visibility 
       </label>
       <label>
         公開状態
-        <select name="visibility" ref={select} defaultValue={visibility} onChange={() => apply(0)}>
+        <select
+          name="state"
+          ref={select}
+          defaultValue={state}
+          onChange={() => apply(0)}
+          data-testid="entry-state-filter"
+        >
           <option value="all">すべて</option>
-          <option value="published">公開のみ</option>
-          <option value="unpublished">非公開のみ</option>
+          {PUBLIC_STATES.map((state) => (
+            <option key={state} value={state}>
+              {PUBLIC_STATE_LABELS[state]}
+            </option>
+          ))}
         </select>
       </label>
       <button type="submit">絞り込む</button>

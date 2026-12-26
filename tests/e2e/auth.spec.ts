@@ -121,6 +121,8 @@ test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確か�
     ["/entries/new", entryForm(uniqueSlug())],
     [path, { ...entryForm(slug, { name: "x" }), intent: "save", version: "1" }],
     [path, { intent: "delete" }],
+    [path, { intent: "publish", version: "1" }],
+    [path, { intent: "unpublish" }],
     [restorePath, {}],
   ];
   const userWrites: typeof writes = [
@@ -154,7 +156,9 @@ test("F-AUTH-5, F-ENTRY-7, F-USER-4: 直接リクエストでも権限を確か�
   await page.goto(path);
   await expect(page.getByTestId("entry-name")).toHaveValue(`Name ${slug}`);
   await expect(page.getByTestId("entry-body")).not.toBeEditable();
-  await expect(page.getByTestId("entry-publish")).toBeDisabled();
+  await expect(page.getByTestId("entry-public-state")).toBeVisible();
+  await expect(page.getByTestId("entry-publish")).toHaveCount(0);
+  await expect(page.getByTestId("entry-unpublish")).toHaveCount(0);
   await expect(page.getByTestId("output-format")).toBeDisabled();
   await expect(page.getByTestId("entry-save")).toHaveCount(0);
   await expect(page.getByTestId("entry-delete")).toHaveCount(0);

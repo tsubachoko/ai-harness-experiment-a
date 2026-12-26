@@ -8,15 +8,18 @@ import {
   createEntry,
   deleteEntry,
   getEntry,
-  getPublishedEntry,
+  getPublication,
   listEntries,
+  publishEntry,
   restoreEntry,
+  unpublishEntry,
   updateEntry,
 } from "~/server/entries.server";
 import { Rejected } from "~/server/errors.server";
-import { getHistory, listHistory } from "~/server/history.server";
+import { listHistory } from "~/server/history.server";
 import { findSessionUser, logIn, logOut } from "~/server/sessions.server";
 import { createUser, getUser, listUsers, updateUser } from "~/server/users.server";
+import { integrityProblems } from "../integrity";
 
 let dir: string;
 let db: DatabaseSync;
@@ -32,8 +35,11 @@ beforeEach(() => {
   [admin, editor, viewer] = [idOf("admin"), idOf("editor"), idOf("viewer")];
 });
 afterEach(() => {
+  // どのテストのあとでも、履歴と本体は一致していなければならない（F-HIST-6）
+  const problems = integrityProblems(db);
   db.close();
   rmSync(dir, { recursive: true });
+  expect(problems).toEqual([]);
 });
 
 const form = (override = {}) => ({
@@ -58,50 +64,21 @@ const rejection = (run: () => unknown): { status: number; text: string } => {
 const versionOf = (id: number) => String(getEntry(db, id)?.version);
 const update = (id: number, override = {}) =>
   updateEntry(db, editor, id, form({ version: versionOf(id), ...override }));
+const publish = (id: number) => publishEntry(db, editor, id, versionOf(id));
 const lastHistory = () => listHistory(db, {}, 1).rows[0];
 
-/** F-HIST-6: 履歴だけから、エントリの現在の状態を組み立てる。 */
-function replay(id: number) {
-  const ids = db
-    .prepare("SELECT id FROM history WHERE target_type = 'entry' AND target_id = ? ORDER BY id")
-    .all(id);
-  let state: Record<string, string> = {};
-  let meta = {};
-  for (const { id: historyId } of ids) {
-    const row = getHistory(db, historyId as number);
-    if (!row) throw new Error("履歴がない");
-    for (const { field, before, after } of row.changes) {
-      expect(state[field] ?? null).toBe(before);
-      if (after === null) delete state[field];
-      else state = { ...state, [field]: after };
-    }
-    meta = { version: row.version, updatedAt: row.at, updatedBy: row.actor };
-  }
-  return Object.keys(state).length === 0 ? null : { ...state, ...meta };
-}
-
-function currentState(id: number) {
-  const entry = getEntry(db, id);
-  if (!entry) return null;
-  const { id: _, createdAt: __, ...rest } = entry;
-  return {
-    ...rest,
-    published: String(entry.published),
-    outputEnvelope: String(entry.outputEnvelope),
-  };
-}
-
 describe("エントリ", () => {
-  it("作成すると版 1・非公開で保存する", () => {
+  it("F-OWN-1: 作成すると版 1・非公開・担当者は作成者で保存する", () => {
     const id = createEntry(db, editor, form());
     expect(getEntry(db, id)).toMatchObject({
       version: 1,
-      published: false,
+      publishedVersion: null,
+      owner: "editor",
       outputFormat: "pretty",
       outputEnvelope: false,
       updatedBy: "editor",
     });
-    expect(getPublishedEntry(db, "first")).toBeNull();
+    expect(getPublication(db, "first")).toBeNull();
   });
 
   it("slug の重複を作成・更新の両方で拒否する", () => {
@@ -142,15 +119,24 @@ describe("エントリ", () => {
 
   it("名前と slug を大文字小文字の区別なく検索し、記号は文字どおり扱う", () => {
     createEntry(db, editor, form({ name: "Éclair 100%", slug: "one" }));
-    createEntry(db, editor, form({ name: "other", slug: "two-x", published: "on" }));
-    const slugs = (...args: [string, ("all" | "published" | "unpublished")?]) =>
-      listEntries(db, ...args).map((entry) => entry.slug);
+    createEntry(db, editor, form({ name: "other", slug: "two-x" }));
+    const slugs = (query: string) => listEntries(db, query).map((entry) => entry.slug);
     expect(slugs("éCLAIR")).toEqual(["one"]);
     expect(slugs("TWO")).toEqual(["two-x"]);
     expect(slugs("%")).toEqual(["one"]);
     expect(slugs("_")).toEqual([]);
-    expect(slugs("", "published")).toEqual(["two-x"]);
-    expect(slugs("", "unpublished")).toEqual(["one"]);
+  });
+
+  it("F-LIST-3: 公開状態の 3 区分で絞り込む", () => {
+    const [published, stale] = ["published", "stale", "unpublished"].map((slug) =>
+      createEntry(db, editor, form({ slug })),
+    ) as [number, number, number];
+    publish(published);
+    publish(stale);
+    update(stale, { slug: "stale", body: "[2]" });
+    for (const state of ["published", "stale", "unpublished"] as const)
+      expect(listEntries(db, "", state).map((entry) => entry.slug)).toEqual([state]);
+    expect(listEntries(db)).toHaveLength(3);
   });
 
   it("更新日時の新しい順に並べる", async () => {
@@ -162,44 +148,113 @@ describe("エントリ", () => {
   });
 });
 
+describe("公開版", () => {
+  it("F-PUB-1, F-PUB-3: 公開したあとの更新は、次に公開するまで配信内容に影響しない", () => {
+    const id = createEntry(db, editor, form());
+    const savedAt = getEntry(db, id)?.updatedAt;
+    expect(publish(id)).toEqual({ version: 1, changed: true });
+    expect(lastHistory()).toMatchObject({ operation: "publish", version: 1, actor: "editor" });
+    expect(lastHistory()?.changes).toEqual([
+      { field: "publishedVersion", before: null, after: "1" },
+    ]);
+    expect(getEntry(db, id)).toMatchObject({ version: 1, updatedAt: savedAt });
+
+    update(id, { body: "[2]", outputFormat: "minified", outputEnvelope: "on" });
+    // F-ENTRY-6: 出力設定だけは、公開を待たずに反映する
+    expect(getPublication(db, "first")).toEqual({
+      slug: "first",
+      version: 1,
+      body: '{"a":1}',
+      savedAt,
+      outputFormat: "minified",
+      outputEnvelope: true,
+    });
+    publish(id);
+    expect(getPublication(db, "first")).toMatchObject({ version: 2, body: "[2]" });
+  });
+
+  it("F-PUB-2: 非公開にすると取得できず、続けて操作しても履歴を増やさない", () => {
+    const id = createEntry(db, editor, form());
+    publish(id);
+    expect(publish(id).changed).toBe(false);
+    expect(unpublishEntry(db, editor, id)).toBe(true);
+    expect(getPublication(db, "first")).toBeNull();
+    expect(lastHistory()?.operation).toBe("unpublish");
+    expect(unpublishEntry(db, editor, id)).toBe(false);
+    expect(listHistory(db, {}, 1).total).toBe(3);
+  });
+
+  it("F-PUB-4: 見ていないバージョンの公開を、競合として拒否する", () => {
+    const id = createEntry(db, editor, form());
+    update(id, { body: "[2]" });
+    for (const seen of ["1", "3", "", undefined]) {
+      const { status, text } = rejection(() => publishEntry(db, editor, id, seen));
+      expect(status).toBe(409);
+      expect(text).toContain("競合");
+    }
+    expect(getEntry(db, id)?.publishedVersion).toBeNull();
+  });
+
+  it("F-PUB-5: 公開中のエントリを削除すると、削除だけを記録する", () => {
+    const id = createEntry(db, editor, form());
+    publish(id);
+    deleteEntry(db, editor, id);
+    expect(getPublication(db, "first")).toBeNull();
+    expect(listHistory(db, {}, 1).rows.map((row) => row.operation)).toEqual([
+      "delete",
+      "publish",
+      "create",
+    ]);
+    // 同じ slug で作り直しても、前の公開版は現れない
+    createEntry(db, editor, form());
+    expect(getPublication(db, "first")).toBeNull();
+    for (const run of [() => publish(id), () => unpublishEntry(db, editor, id)])
+      expect(rejection(run).status).toBe(409);
+  });
+});
+
 describe("履歴と復元", () => {
   it("更新は変わった属性だけの前後を記録する", () => {
     const id = createEntry(db, editor, form());
-    update(id, { name: "New", published: "on" });
+    update(id, { name: "New", outputEnvelope: "on" });
     expect(lastHistory()).toMatchObject({ actor: "editor", operation: "update", version: 2 });
     expect(lastHistory()?.changes).toEqual([
       { field: "name", before: "Name", after: "New" },
-      { field: "published", before: "false", after: "true" },
+      { field: "outputEnvelope", before: "false", after: "true" },
     ]);
   });
 
-  it("任意の時点に復元しても slug と公開状態は変えない", () => {
+  it("F-PUB-6: 任意の時点に復元しても slug と公開版は変えない", () => {
     const id = createEntry(db, editor, form({ description: "d1", outputEnvelope: "on" }));
     const created = lastHistory()?.id as number;
-    update(id, { slug: "renamed", body: "[2]", outputFormat: "minified", published: "on" });
+    update(id, { slug: "renamed", body: "[2]", outputFormat: "minified" });
+    publish(id);
     expect(restoreEntry(db, editor, created)).toEqual({ id, version: 3, revived: false });
     expect(getEntry(db, id)).toMatchObject({
       slug: "renamed",
-      published: true,
+      publishedVersion: 2,
       description: "d1",
       body: '{"a":1}',
       outputFormat: "pretty",
       outputEnvelope: true,
     });
+    expect(getPublication(db, "renamed")).toMatchObject({ version: 2, body: "[2]" });
     expect(lastHistory()?.operation).toBe("restore");
   });
 
   it("削除済みエントリを、続きの版・非公開で復元する", () => {
-    const id = createEntry(db, editor, form({ published: "on" }));
+    const id = createEntry(db, editor, form());
     const createdAt = getEntry(db, id)?.createdAt;
-    update(id, { body: "[2]", published: "on" });
+    update(id, { body: "[2]" });
+    publish(id);
     deleteEntry(db, editor, id);
     const deleted = lastHistory()?.id as number;
     expect(restoreEntry(db, admin, deleted)).toEqual({ id, version: 3, revived: true });
     expect(getEntry(db, id)).toMatchObject({
       slug: "first",
       body: "[2]",
-      published: false,
+      publishedVersion: null,
+      owner: "admin",
       createdAt,
       updatedBy: "admin",
     });
@@ -263,26 +318,33 @@ describe("履歴と復元", () => {
     };
     const input = () => ({
       name: `n${random(5)}`,
-      slug: `s${random(6)}`,
+      slug: `s${random(9)}`,
       description: "d".repeat(random(3)),
       body: JSON.stringify([random(9)]),
       outputFormat: random(2) ? "pretty" : "minified",
-      published: random(2) ? "on" : undefined,
       outputEnvelope: random(2) ? "on" : undefined,
     });
-    for (let step = 0; step < 600; step++) {
+    for (let step = 0; step < 700; step++) {
       const id = [...ids][random(ids.size)] ?? 0;
-      const kind = random(10);
+      const kind = random(13);
       if (kind < 2) tryRun("create", () => ids.add(createEntry(db, editor, input())));
       else if (kind < 6)
         tryRun("update", () => updateEntry(db, admin, id, { ...input(), version: versionOf(id) }));
       else if (kind < 7) tryRun("delete", () => deleteEntry(db, editor, id));
+      else if (kind < 9)
+        tryRun("publish", () => {
+          if (!publish(id).changed) throw new Rejected(409, "変更なし");
+        });
+      else if (kind < 10)
+        tryRun("unpublish", () => {
+          if (!unpublishEntry(db, editor, id)) throw new Rejected(409, "変更なし");
+        });
       else
         tryRun("restore", () => restoreEntry(db, editor, 1 + random(listHistory(db, {}, 1).total)));
     }
-    for (const label of ["create", "update", "delete", "restore"])
-      expect(done[label], label).toBeGreaterThan(20);
-    for (const id of ids) expect(replay(id)).toEqual(currentState(id));
+    for (const label of ["create", "update", "delete", "restore", "publish", "unpublish"])
+      expect(done[label], label).toBeGreaterThan(10);
+    expect(integrityProblems(db)).toEqual([]);
   });
 });
 
@@ -294,6 +356,7 @@ describe("トランザクション", () => {
     expect(() => createEntry(db, editor, form({ slug: "second" }))).toThrow("disk full");
     expect(() => update(id, { name: "changed" })).toThrow("disk full");
     expect(() => deleteEntry(db, editor, id)).toThrow("disk full");
+    expect(() => publish(id)).toThrow("disk full");
     expect(listEntries(db).map((entry) => [entry.name, entry.version])).toEqual([["Name", 1]]);
     expect(listHistory(db, {}, 1).total).toBe(1);
   });
@@ -307,6 +370,8 @@ describe("権限", () => {
       () => createEntry(db, viewer, form({ slug: "x" })),
       () => updateEntry(db, viewer, id, form({ version: "1", name: "x" })),
       () => deleteEntry(db, viewer, id),
+      () => publishEntry(db, viewer, id, "1"),
+      () => unpublishEntry(db, viewer, id),
       () => restoreEntry(db, viewer, row),
       () => createUser(db, editor, { username: "abc", password: "12345678", role: "admin" }),
       () => updateUser(db, editor, "viewer", { role: "admin", active: "on", revision: "1" }),

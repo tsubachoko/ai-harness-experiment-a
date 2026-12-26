@@ -9,6 +9,8 @@
   --on-accent: light-dark(#fff, #10151d);
   --good: light-dark(#17683a, #7fd6a2);
   --good-bg: light-dark(#e3f4ea, #17301f);
+  --warn: light-dark(#8a4b00, #f2c078);
+  --warn-bg: light-dark(#fdf0dc, #35270f);
   --bad: light-dark(#ad1f1f, #ff9d9d);
   --bad-bg: light-dark(#fdeaea, #3a1a1c);
   font:
@@ -290,10 +292,30 @@ td time {
   border-radius: 1rem;
 }
 
-.badge.on {
+.badge.on,
+.badge.published {
   color: var(--good);
   background: var(--good-bg);
   border-color: currentColor;
+}
+
+.badge.stale {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: currentColor;
+}
+
+.publication {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.publication p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .empty {

@@ -14,8 +14,6 @@ export function EntryForm(props: {
   const saving = useNavigation().formData?.get("intent") === "save";
   const text = (name: "name" | "slug" | "description" | "body") =>
     values ? values[name] : entry?.[name];
-  const checked = (name: "published" | "outputEnvelope") =>
-    values ? values[name] !== undefined : entry?.[name];
 
   return (
     <Form method="post" className="form" id="entry-form">
@@ -74,16 +72,7 @@ export function EntryForm(props: {
         )}
       </Field>
       <fieldset disabled={readOnly}>
-        <legend>公開と出力</legend>
-        <label className="check">
-          <input
-            type="checkbox"
-            name="published"
-            data-testid="entry-publish"
-            defaultChecked={checked("published")}
-          />
-          公開する
-        </label>
+        <legend>出力設定</legend>
         <Field name="outputFormat" label="出力形式" issues={issues}>
           {(field) => (
             <select
@@ -101,11 +90,16 @@ export function EntryForm(props: {
             type="checkbox"
             name="outputEnvelope"
             data-testid="output-envelope"
-            defaultChecked={checked("outputEnvelope")}
+            defaultChecked={values ? values.outputEnvelope !== undefined : entry?.outputEnvelope}
           />
           エンベロープ（slug・version・updatedAt）で包む
         </label>
-        {!readOnly && <p className="hint">保存すると、すぐに公開 URL の応答へ反映されます。</p>}
+        {!readOnly && (
+          <p className="hint">
+            出力設定と slug は、保存するとすぐに公開 URL
+            へ反映されます。本文は「公開」するまで反映されません。
+          </p>
+        )}
       </fieldset>
       {!readOnly && (
         <button type="submit" className="primary" data-testid="entry-save" disabled={saving}>

@@ -2,9 +2,16 @@ import { useEffect, useState } from "react";
 import { Form, Link } from "react-router";
 import { EntryForm } from "~/components/entry-form";
 import { Messages } from "~/components/messages";
+import { PublicationPanel } from "~/components/public-state";
 import { hasRole } from "~/lib/model";
 import { getDb } from "~/server/db.server";
-import { deleteEntry, getEntry, updateEntry } from "~/server/entries.server";
+import {
+  deleteEntry,
+  getEntry,
+  publishEntry,
+  unpublishEntry,
+  updateEntry,
+} from "~/server/entries.server";
 import {
   attempt,
   denied,
@@ -48,6 +55,19 @@ export async function action({ request, params }: Route.ActionArgs) {
       const slug = deleteEntry(getDb(), user.id, id);
       return redirectWith("/entries", `「${slug}」を削除しました（変更履歴から復元できます）`);
     });
+  if (form.intent === "publish")
+    return attempt(request, () => {
+      const { version, changed } = publishEntry(getDb(), user.id, id, form.version);
+      return redirectWith(
+        `/entries/${id}`,
+        `バージョン ${version} ${changed ? "を公開しました" : "は既に公開しています"}`,
+      );
+    });
+  if (form.intent === "unpublish")
+    return attempt(request, () => {
+      const changed = unpublishEntry(getDb(), user.id, id);
+      return redirectWith(`/entries/${id}`, changed ? "非公開にしました" : "既に非公開です");
+    });
   if (form.intent !== "save") throw denied(400, "操作の指定が正しくありません");
   return attempt(
     request,
@@ -74,7 +94,7 @@ export default function EntryEdit({ loaderData, actionData }: Route.ComponentPro
         {canEdit && <DeleteButton slug={entry.slug} />}
       </div>
       <Messages issues={actionData?.issues} success={success} />
-      {actionData?.values && (
+      {actionData && (
         <p>
           <a href={`/entries/${entry.id}`}>入力内容を破棄して、最新の内容を読み込む</a>
         </p>
@@ -88,15 +108,13 @@ export default function EntryEdit({ loaderData, actionData }: Route.ComponentPro
         </dd>
         <dt>作成</dt>
         <dd>{created}</dd>
-        <dt>公開 URL</dt>
-        <dd>
-          {entry.published ? (
-            <a href={`/api/public/${entry.slug}`}>/api/public/{entry.slug}</a>
-          ) : (
-            "非公開"
-          )}
-        </dd>
       </dl>
+      <PublicationPanel
+        entry={entry}
+        // 保存を断られた画面に見えているのは最新の内容ではないので、最新を公開させない
+        seen={actionData?.values?.version ?? String(entry.version)}
+        readOnly={!canEdit}
+      />
       <EntryForm
         key={entry.version}
         entry={entry}
