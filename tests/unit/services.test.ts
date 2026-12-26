@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "~/server/db.server";
 import {
   canRestore,
@@ -22,6 +22,7 @@ import { findSessionUser, logIn, logOut } from "~/server/sessions.server";
 import { createUser, getUser, listUsers, updateUser } from "~/server/users.server";
 import { integrityProblems } from "../integrity";
 
+let template: string;
 let dir: string;
 let db: DatabaseSync;
 let admin: number;
@@ -30,9 +31,16 @@ let viewer: number;
 
 const idOf = (username: string) => getUser(db, username)?.id as number;
 
+// 初期ユーザーのパスワードの計算が遅いので、初期化は 1 度だけ行い、テストごとに複製する
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), "cms-template-"));
+  openDatabase(join(template, "nested", "data")).close();
+});
+afterAll(() => rmSync(template, { recursive: true }));
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "cms-unit-"));
-  db = openDatabase(join(dir, "nested", "data"));
+  cpSync(join(template, "nested", "data"), dir, { recursive: true });
+  db = openDatabase(dir);
   [admin, editor, viewer] = [idOf("admin"), idOf("editor"), idOf("viewer")];
 });
 afterEach(() => {

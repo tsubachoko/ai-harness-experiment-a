@@ -36,7 +36,9 @@ test("F-OWN-2〜5: 担当でない editor は閲覧だけ。admin が担当者�
   await page.goto(path);
   await expect(page.getByTestId("entry-body")).toHaveValue('{"a":1}');
   await expect(page.getByTestId("entry-body")).not.toBeEditable();
-  await expect(page.locator(".notice")).toContainText("担当者は admin です。変更できるのは担当者と admin だけ");
+  await expect(page.locator(".notice")).toContainText(
+    "担当者は admin です。変更できるのは担当者と admin だけ",
+  );
   for (const id of [
     "entry-save",
     "entry-delete",

@@ -115,7 +115,9 @@ export default function EntryEdit({ loaderData, actionData }: Route.ComponentPro
         <dd>{entry.owner}</dd>
       </dl>
       {isEditor && !canEdit && (
-        <p className="notice">担当者は {entry.owner} です。変更できるのは担当者と admin だけです。</p>
+        <p className="notice">
+          担当者は {entry.owner} です。変更できるのは担当者と admin だけです。
+        </p>
       )}
       <PublicationPanel
         entry={entry}
